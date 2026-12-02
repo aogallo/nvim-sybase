@@ -93,10 +93,12 @@ H.case('dbui connections.json is read as secondary source', function()
     local dbui_path = scratch .. '/db_ui/connections.json'
     vim.fn.mkdir(vim.fn.fnamemodify(dbui_path, ':h'), 'p')
     vim.fn.writefile(
-        { vim.fn.json_encode {
-            { name = 'dbui_conn', url = 'sybase://u:p@h:5000/dbui_db' },
-            { name = 'lua_conn', url = 'sybase://u:p@h:5000/should_be_overridden' },
-        } },
+        {
+            vim.fn.json_encode {
+                { name = 'dbui_conn', url = 'sybase://u:p@h:5000/dbui_db' },
+                { name = 'lua_conn', url = 'sybase://u:p@h:5000/should_be_overridden' },
+            },
+        },
         dbui_path
     )
     vim.g.db_ui_save_location = scratch .. '/db_ui'
