@@ -45,9 +45,9 @@ function M.execute(request, callback)
         local decoded, value = pcall(
             dadbod._decode,
             request,
-            vim.split(outcome.value.stdout, '\n', { plain = true }),
+            vim.split(outcome.value.stdout:gsub('\r\n', '\n'):gsub('\r', '\n'), '\n', { plain = true }),
             prepared.frame,
-            vim.split(outcome.value.stderr, '\n', { plain = true })
+            vim.split(outcome.value.stderr:gsub('\r\n', '\n'):gsub('\r', '\n'), '\n', { plain = true })
         )
         if decoded then
             callback { ok = true, value = value }

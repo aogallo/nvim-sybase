@@ -7,6 +7,23 @@ Versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ---
 
+## [0.2.1] - 2026-12-02
+
+### Fixed
+
+- **`^M` in `SybaseSource` output (async path)** — `vim.system` with `text = true`
+  returns `\r\n` on Windows. The stdout and stderr splits in `adapter.lua` now
+  normalise CRLF to `\n` before splitting, so `\r` never reaches `_decode`.
+  `decode_source` also strips trailing `\r` from every body line it accumulates,
+  covering any `\r` that survives inside a chunk from `sp_helptext`.
+- **`DB: no adapter for sybase` when opening DBUI** — when nvim-sybase is
+  lazy-loaded via a keymap, the Sybase adapter autoload file is not on the
+  runtimepath when vim-dadbod-ui starts. The recommended lazy.nvim spec now
+  includes `DBUI` and `DBUIToggle` in `cmd` so the plugin loads before
+  DBUI tries to resolve a `sybase://` URL.
+
+---
+
 ## [0.2.0] - 2026-12-02
 
 ### Added
@@ -70,6 +87,7 @@ Versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Full test suite: 23 suites, 605 assertions, runs against Neovim 0.10.0 and
   0.12.1 in CI.
 
+[0.2.1]: https://github.com/aogallo/nvim-sybase/compare/v0.2.0...v0.2.1
 [0.2.0]: https://github.com/aogallo/nvim-sybase/compare/v0.1.1...v0.2.0
 [0.1.1]: https://github.com/aogallo/nvim-sybase/compare/v0.1.0...v0.1.1
 [0.1.0]: https://github.com/aogallo/nvim-sybase/releases/tag/v0.1.0

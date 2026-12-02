@@ -44,13 +44,32 @@ Install from `aogallo/nvim-sybase` after the implementation reaches `main`.
 {
   'aogallo/nvim-sybase',
   main = 'sybase',
-  dependencies = { 'tpope/vim-dadbod' },
+  dependencies = {
+    'tpope/vim-dadbod',
+    'kristijanhusak/vim-dadbod-ui',         -- optional
+    'kristijanhusak/vim-dadbod-completion',  -- optional
+  },
+  -- Load on these commands so the Sybase adapter is registered before DBUI
+  -- tries to resolve a sybase:// URL from its connection list.
+  cmd = {
+    'SybaseObjects',
+    'SybaseSource',
+    'SybaseCancel',
+    'DBCompletionToggle',
+    'DBCompletionRefresh',
+    'DBUI',
+    'DBUIToggle',
+  },
   opts = {
     client = 'isql',
     timeout_ms = 30000,
   },
 }
 ```
+
+Adding `DBUI` and `DBUIToggle` to `cmd` ensures nvim-sybase loads before
+vim-dadbod-ui opens its drawer, which registers the Sybase adapter on the
+runtimepath and prevents the `DB: no adapter for sybase` error.
 
 With `opts`, lazy.nvim calls `require('sybase').setup(opts)` for you. Remove `opts` if you prefer to call setup yourself.
 
