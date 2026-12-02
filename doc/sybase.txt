@@ -1,0 +1,248 @@
+nvim-sybase.txt  Sybase database integration for Neovim
+
+==============================================================================
+INTRODUCTION                                                    *sybase*  *nvim-sybase*
+
+nvim-sybase extracts the Sybase adapter and database modules from a personal
+Neovim configuration into a reusable plugin. Requiring it is side-effect
+light: no registry read, no client process, no buffer, no command and no
+keymap. Commands are registered from plugin/sybase.lua. Explicit setup or the
+first action initializes the plugin.
+
+The first release supports ASE-compatible isql only. Legacy sqsh branches
+remain in the adapter for parity but are not a supported client claim.
+
+Neovim 0.10.0 or newer is required. Tests also run on 0.12.1.
+
+The required autoload/db/adapter/sybase.vim file is a minimal compatibility
+shim for Dadbod discovery and existing hook signatures, not the implementation.
+Internal lua/sybase/dadbod.lua owns configuration, argv, SQL, legacy source
+reconstruction and wizard framing/decoding. Legacy queries remain synchronous
+through db#systemlist; wizard operations use the shared Lua implementation
+directly with asynchronous processes. Dadbod discovery needs no plugin setup.
+This is Neovim-only, not a Vim-compatible or entirely Vimscript-free plugin.
+
+ vim-dadbod                                                    *sybase-requirements*
+ ------------------------------------------------------------------------------
+vim-dadbod is mandatory: https://github.com/tpope/vim-dadbod
+A missing dependency produces E_DEPENDENCY on setup or first action.
+
+Optional integrations, never required at load time:
+  vim-dadbod-ui          https://github.com/kristijanhusak/vim-dadbod-ui
+  vim-dadbod-completion  https://github.com/kristijanhusak/vim-dadbod-completion
+  telescope.nvim         https://github.com/nvim-telescope/telescope.nvim
+  fzf-lua                https://github.com/ibhagwan/fzf-lua
+  which-key.nvim         https://github.com/folke/which-key.nvim
+  blink.cmp              https://github.com/saghen/blink.cmp
+
+Any vim.ui.select implementation can serve as the picker. No default keymaps,
+Neovim UI2 requirement or particular plugin manager is introduced.
+
+==============================================================================
+INSTALLATION                                                *sybase-installation*
+
+Repository: https://github.com/aogallo/nvim-sybase
+The examples below apply after the implementation PR reaches main. Until then,
+use the local development runtimepath option with the implementation checkout.
+
+lazy.nvim: >
+
+  {
+    'aogallo/nvim-sybase',
+    main = 'sybase',
+    dependencies = { 'tpope/vim-dadbod' },
+    opts = { client = 'isql', timeout_ms = 30000 },
+  }
+
+<  With opts, lazy.nvim calls require('sybase').setup(opts) for you.
+
+vim.pack (only in Neovim builds that provide it): >
+
+  vim.pack.add({
+    'https://github.com/tpope/vim-dadbod',
+    'https://github.com/aogallo/nvim-sybase',
+  })
+  require('sybase').setup { client = 'isql' }
+
+<  packer.nvim: >
+
+  use { 'tpope/vim-dadbod' }
+  use {
+    'aogallo/nvim-sybase',
+    requires = { 'tpope/vim-dadbod' },
+    config = function()
+      require('sybase').setup { client = 'isql' }
+    end,
+  }
+
+<  Manual runtimepath: clone https://github.com/aogallo/nvim-sybase.git to a
+directory you choose, then configure its path: >
+
+  vim.opt.runtimepath:prepend(vim.fn.expand('~/path/to/nvim-sybase'))
+  -- Also put your existing vim-dadbod checkout on the runtimepath.
+  vim.cmd 'runtime plugin/sybase.lua'
+  require('sybase').setup { client = 'isql' }
+
+<  Local development: point runtimepath at your implementation checkout instead,
+e.g. ~/dev/projects/nvim-sybase, and source plugin/sybase.lua as above.
+With lazy.nvim, use dir = '~/dev/projects/nvim-sybase' and main = 'sybase'.
+This loads working files without cloning uncommitted changes.
+
+==============================================================================
+CONFIGURATION                                              *sybase-configuration*
+
+Call setup once before first use when you need custom options: >
+
+  require('sybase').setup {
+    client = 'isql',
+    width = '32000',
+    source_mode = 'catalog',
+    timeout_ms = 30000,
+    integrations = {
+      register_reopen_handler = function(handler) end,
+    },
+  }
+
+<  Precedence for every option is explicit setup > legacy global > default.
+
+  Option       Legacy global           Default
+  client       g:db_sybase_client      'isql'
+  width        g:db_sybase_width       '32000'
+  source_mode  g:db_sybase_source_mode 'catalog'
+  timeout_ms   none                    30000
+
+On Windows, escape backslashes in a Lua string: >
+
+  vim.g.db_sybase_client = 'c:\\sql65\\BINN\\ISQL.EXE'
+
+<  A list such as { '/opt/sybase/bin/isql', '-v' } is an executable plus fixed
+arguments, never a shell command. The first successful setup snapshots the
+effective values. Repeating no-op setup is allowed; different later options
+return E_ALREADY_SETUP with guidance to configure before first use or restart.
+
+Legacy source_mode 'showsql' keeps the older showsql,noparams browsing mode.
+The wizard always uses showsql,ddlgen and ignores this option.
+
+integrations.register_reopen_handler is optional and called once. No other UI
+globals, keymaps or provider bindings are installed.
+
+==============================================================================
+CONNECTIONS                                                  *sybase-connections*
+
+The trusted registry is a Lua file returning a table of connection names to
+sybase:// URLs. Default path: stdpath('config') .. '/db-connections.lua'.
+Set NVIM_DB_CONNECTIONS to use another file. >
+
+  local user = assert(os.getenv('SYBASE_USER'), 'SYBASE_USER is required')
+  local password = assert(os.getenv('SYBASE_PASSWORD'), 'SYBASE_PASSWORD is required')
+  local host = os.getenv('SYBASE_HOST') or 'localhost'
+
+  return {
+    ase_dev = ('sybase://%s:%s@%s:5000/master'):format(user, password, host),
+  }
+
+<  The file is executable Lua: load only trusted content. A load failure gives
+one sanitized warning and creates no credentials. The registry reloads when a
+dbui buffer is entered.
+
+Passwords are passed to isql with -P. Direct argv avoids shell interpolation,
+but the password can be visible to local process inspection. Use operating
+system isolation and short-lived credentials where that matters.
+
+==============================================================================
+COMMANDS                                                      *sybase-commands*
+
+  :DBObjects[ name]       Browse objects; use the current connection or picker.
+  :SybaseSource           Start the database -> object -> DDL wizard.
+  :DBCompletionToggle     Flip the completion gate.
+  :DBCompletionRefresh    Retry completion health for this connection.
+  :SybaseCancel           Cancel the current pending wizard operation.
+
+Existing commands are never overwritten; a conflict is reported as
+E_COMMAND_CONFLICT with one sanitized notice.
+
+==============================================================================
+SOURCE WIZARD                                                *sybase-wizard*
+
+1. Use the current Sybase connection when eligible, otherwise pick an
+   eligible registry label.
+2. Offer 'Enter database name' first. 'Select database' is explicit and
+   performs discovery only when chosen.
+3. Type or select a database and confirm it asynchronously. An unconfirmed
+   database never silently becomes the login default.
+4. Enter a bare or owner-qualified object name.
+5. Retrieve DDL in one isolated isql session and open it as a new tracked
+   query buffer. Returned text is data and is never executed automatically.
+6. Offer the existing save flow. Cancelling the save writes nothing.
+
+While discovery, confirmation or retrieval is pending, progress includes
+'Cancel: :SybaseCancel'. That command cancels the whole current request; late
+callbacks cannot publish partial source. Normal cancellation is silent.
+
+The retrieval batch keeps the approved preamble semantics: >
+
+  use [database]
+  go
+  set nocount on
+  if db_name() = 'database'
+  begin
+    -- Emit invocation-specific begin framing.
+    exec sp_helptext 'object', null, null, 'showsql,ddlgen'
+    -- End framing includes procedure status and @@error.
+  end
+  else
+  begin
+    -- Emit an invocation-specific scope failure.
+  end
+  go
+
+<  Only text inside a complete invocation-specific frame is presented.
+Fixed marker-like lines and diagnostic-looking SQL comments/literals are data.
+Missing/duplicate framing, failed procedure status or @@error, out-of-body
+server diagnostics, client errors, timeout and empty source produce one
+structured failure, never truncated success. Stderr cannot complete a frame.
+Real Windows/ASE framing and return-status behavior require manual acceptance.
+
+==============================================================================
+PUBLIC API                                                     *sybase-api*
+
+Only require('sybase') is public; helpers and underscore-prefixed functions
+are internal. >
+
+  local sybase = require 'sybase'
+
+  sybase.setup(opts)             -- true | nil, error
+  sybase.open_objects(name)      -- true | nil, error
+  sybase.source()                -- true | nil, error
+  sybase.show_result()           -- window id | nil, error
+  sybase.completion_toggle()     -- true | nil, error
+  sybase.completion_refresh()    -- true | nil, error
+  sybase.completion_enabled()    -- boolean, pure and nonblocking
+  sybase.context_label(bufnr)    -- string, pure
+  sybase.context_conflict(bufnr) -- boolean, pure
+  sybase.reopen_query(bufnr)     -- true | nil, error
+
+<  Errors contain code, step, message, remedy and optional request_id. Raw
+client output, argv and connection URLs are never included. Optional buffer
+arguments default to the current buffer. Invalid buffer input to the two
+readers returns ''/false without a notice.
+
+==============================================================================
+LIMITATIONS                                              *sybase-limitations*
+
+- Windows/ASE author acceptance with a real client and server is pending.
+- Database names containing # may not round-trip through the legacy connection
+  URL after the source buffer opens. The initial confirmation and retrieval
+  guard still protect the read.
+- GitHub Actions runs editor tests on Neovim 0.10.0/0.12.1, formatting and help
+  generation for push and pull requests. Results are commit-specific:
+  https://github.com/aogallo/nvim-sybase/actions/workflows/ci.yml
+  Green CI does not certify live ASE support or authorize a merge/release.
+- The first release makes no supported sqsh claim and requires no completion
+  or picker provider.
+
+Run the local checks described in docs/testing.md in the checkout. Tests use
+a pinned Dadbod revision and scripted clients; no live ASE server, network
+access or credentials are needed.
+
+License: MIT. See LICENSE.
