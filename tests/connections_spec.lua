@@ -85,6 +85,51 @@ H.case('mixed schemes produce redacted eligible choices', function()
     H.equal(vim.inspect(loaded.eligible_sybase()):find('sybase://', 1, true), nil)
 end)
 
+H.case('dbui connections.json is read as secondary source', function()
+    local path = scratch .. '/component-connections.lua'
+    registry(path, { lua_conn = 'sybase://u:p@h:5000/lua_db' })
+    vim.env.NVIM_DB_CONNECTIONS = path
+
+    local dbui_path = scratch .. '/db_ui/connections.json'
+    vim.fn.mkdir(vim.fn.fnamemodify(dbui_path, ':h'), 'p')
+    vim.fn.writefile(
+        { vim.fn.json_encode {
+            { name = 'dbui_conn', url = 'sybase://u:p@h:5000/dbui_db' },
+            { name = 'lua_conn', url = 'sybase://u:p@h:5000/should_be_overridden' },
+        } },
+        dbui_path
+    )
+    vim.g.db_ui_save_location = scratch .. '/db_ui'
+
+    local loaded = reload()
+    -- Both sources merged; Lua registry wins on conflict.
+    H.equal(vim.g.dbs['dbui_conn'], 'sybase://u:p@h:5000/dbui_db')
+    H.equal(vim.g.dbs['lua_conn'], 'sybase://u:p@h:5000/lua_db')
+
+    vim.g.db_ui_save_location = nil
+end)
+
+H.case('dbui connections.json absent or malformed is silently ignored', function()
+    local path = scratch .. '/component-connections.lua'
+    registry(path, { only_lua = 'sybase://u:p@h:5000/db' })
+    vim.env.NVIM_DB_CONNECTIONS = path
+    vim.g.db_ui_save_location = scratch .. '/no_such_dir'
+
+    local loaded = reload()
+    H.equal(vim.g.dbs, { only_lua = 'sybase://u:p@h:5000/db' })
+
+    -- Malformed JSON is also silently skipped.
+    local dbui_path = scratch .. '/bad_db_ui/connections.json'
+    vim.fn.mkdir(vim.fn.fnamemodify(dbui_path, ':h'), 'p')
+    vim.fn.writefile({ 'not json at all' }, dbui_path)
+    vim.g.db_ui_save_location = scratch .. '/bad_db_ui'
+
+    loaded = reload()
+    H.equal(vim.g.dbs, { only_lua = 'sybase://u:p@h:5000/db' })
+
+    vim.g.db_ui_save_location = nil
+end)
+
 H.case('resolve copies a snapshot and rejects stale keys', function()
     local path = scratch .. '/resolve-connections.lua'
     registry(path, { app = 'sybase://u:p@h:5000/prod' })
