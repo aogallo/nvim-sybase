@@ -1,6 +1,6 @@
 -- Schema object search + Sybase procedure source loading (FR-022).
 --
--- :DBObjects [name] opens an fzf-lua picker (vim.ui.select handler) listing
+-- :SybaseObjects [name] opens an fzf-lua picker (vim.ui.select handler) listing
 -- tables/views/procedures/functions from the resolved connection. For `sybase://`
 -- URLs the listing comes from the custom adapter `objects()`/`source()`; other
 -- schemes fall back to dadbod's native `tables()` (tables/collections only, no
@@ -148,7 +148,7 @@ local COVERED_KINDS = 'tables, views, procedures, functions, triggers'
 -- Side effects: none
 local url_from_buffer = db_context.url_from_buffer
 
--- default_url(name): which connection :DBObjects should use.
+-- default_url(name): which connection :SybaseObjects should use.
 -- Called by: M.open()
 -- SQL: none
 -- Args: name = connection name given on the command line, or nil/'' for none
@@ -471,10 +471,10 @@ function M.run_save_flow(row, lines)
         local function save()
             local result = M.write_source(lines, dir, filename)
             if not result.ok then
-                vim.notify('DBObjects: ' .. result.error, vim.log.levels.ERROR)
+                vim.notify('SybaseObjects: ' .. result.error, vim.log.levels.ERROR)
                 return
             end
-            vim.notify('DBObjects: saved ' .. result.path, vim.log.levels.INFO)
+            vim.notify('SybaseObjects: saved ' .. result.path, vim.log.levels.INFO)
         end
         if M.needs_confirmation(dir, filename) then
             confirm_overwrite(vim.fs.joinpath(dir, filename), function(verdict)
@@ -545,7 +545,7 @@ local function open_procedure_source(url, row)
     local lines = vim.fn['db#adapter#sybase#source'](url, row.name)
     if vim.tbl_isempty(lines) then
         vim.notify(
-            'DBObjects: cannot read the source of '
+            'SybaseObjects: cannot read the source of '
                 .. row.name
                 .. ' — its text may be hidden (sp_hidetext), the login may lack '
                 .. 'select on syscomments.text, the object may not exist, or the '
@@ -583,7 +583,7 @@ end
 -- Side effects: exactly one vim.notify, so two paths can never report the same
 --   failure twice (contract §3.3)
 local function report_failure(subject, causes, level)
-    vim.notify('DBObjects: ' .. subject .. ' — ' .. causes, level or vim.log.levels.ERROR)
+    vim.notify('SybaseObjects: ' .. subject .. ' — ' .. causes, level or vim.log.levels.ERROR)
 end
 
 -- open_by_name(listing): the direct-open entry.
@@ -753,7 +753,7 @@ local function choose_database(listing)
                     return
                 end
                 if db == current_db then
-                    vim.notify('DBObjects: ' .. db .. ' is already the active database scope', vim.log.levels.WARN)
+                    vim.notify('SybaseObjects: ' .. db .. ' is already the active database scope', vim.log.levels.WARN)
                     pick(listing)
                     return
                 end
@@ -824,7 +824,7 @@ local function surface_diagnostics(listing)
         if diag.severity == 'error' and not seen[diag.text] then
             seen[diag.text] = true
             vim.notify(
-                'DBObjects: the server reported a catalog listing failure — check the client, connection and '
+                'SybaseObjects: the server reported a catalog listing failure — check the client, connection and '
                     .. 'catalog permissions, then retry explicitly',
                 vim.log.levels.WARN
             )
@@ -905,13 +905,13 @@ start_listing = function(url, confirmation, origin, previous)
         -- (FR-008).
         local where = scope.source == 'verified' and scope.database or 'the login default database'
         local how = scope.source == 'verified' and ' (the database was confirmed and read successfully)' or ''
-        vim.notify('DBObjects: 0 objects in ' .. where .. ' (' .. COVERED_KINDS .. ')' .. how, vim.log.levels.INFO)
+        vim.notify('SybaseObjects: 0 objects in ' .. where .. ' (' .. COVERED_KINDS .. ')' .. how, vim.log.levels.INFO)
     end
     pick(listing)
 end
 
--- M.open(name): entry point of :DBObjects [name].
--- Called by: nvim/plugin/database.lua (the :DBObjects command); recursion for
+-- M.open(name): entry point of :SybaseObjects [name].
+-- Called by: nvim/plugin/database.lua (the :SybaseObjects command); recursion for
 --   the connection chooser
 -- SQL: for `sybase://` one confirmation batch, then one listing batch; other
 --   schemes keep the native tables() list
@@ -924,10 +924,13 @@ end
 function M.open(name)
     local url = default_url(name)
     if not url or url == '' then
+        -- Reload the registry so the picker reflects current state even when
+        -- the plugin was just loaded via a lazy keymap trigger.
+        require('sybase.connections').load()
         local names = vim.tbl_keys(registry_urls())
         if vim.tbl_isempty(names) then
             vim.notify(
-                'DBObjects: no registered connections (add nvim/db-connections.lua or set NVIM_DB_CONNECTIONS)',
+                'SybaseObjects: no registered connections (add nvim/db-connections.lua or set NVIM_DB_CONNECTIONS)',
                 vim.log.levels.WARN
             )
             return
@@ -944,7 +947,7 @@ function M.open(name)
         local result = fetch_objects(url)
         if vim.tbl_isempty(result.rows) then
             vim.notify(
-                'DBObjects: no objects returned for the selected connection — check adapter support and catalog access',
+                'SybaseObjects: no objects returned for the selected connection — check adapter support and catalog access',
                 vim.log.levels.WARN
             )
             return

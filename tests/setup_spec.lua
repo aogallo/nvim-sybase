@@ -1,6 +1,6 @@
 local H = require 'tests.helpers'
 
-local command_names = { 'DBObjects', 'SybaseSource', 'DBCompletionToggle', 'DBCompletionRefresh', 'SybaseCancel' }
+local command_names = { 'SybaseObjects', 'SybaseSource', 'DBCompletionToggle', 'DBCompletionRefresh', 'SybaseCancel' }
 
 local function fresh()
     for _, name in ipairs(command_names) do
@@ -97,16 +97,16 @@ end)
 
 H.case('command collision is reported, never overwritten', function()
     local sybase = fresh()
-    vim.api.nvim_create_user_command('DBObjects', function()
+    vim.api.nvim_create_user_command('SybaseObjects', function()
         vim.g.foreign_dbobjects_ran = true
     end, {})
     local ok, err = sybase.register_commands()
     H.equal(ok, nil)
     assert(err and err.code == 'E_COMMAND_CONFLICT')
-    H.equal(sybase._command_state().conflicts.DBObjects, true)
+    H.equal(sybase._command_state().conflicts.SybaseObjects, true)
     local commands = vim.api.nvim_get_commands {}
-    H.equal(commands.DBObjects ~= nil, true)
-    vim.cmd.DBObjects()
+    H.equal(commands.SybaseObjects ~= nil, true)
+    vim.cmd.SybaseObjects()
     H.equal(vim.g.foreign_dbobjects_ran, true)
     H.equal(vim.g.sybase_commands_registered, true)
 end)

@@ -3,7 +3,7 @@
 local H = require 'tests.helpers'
 
 local sybase = require 'sybase'
-local command_names = { 'DBObjects', 'SybaseSource', 'DBCompletionToggle', 'DBCompletionRefresh', 'SybaseCancel' }
+local command_names = { 'SybaseObjects', 'SybaseSource', 'DBCompletionToggle', 'DBCompletionRefresh', 'SybaseCancel' }
 
 local original_notify = vim.notify
 local notices = {}
@@ -57,7 +57,7 @@ H.case('runtime loading registers commands without keymaps', function()
     for _, name in ipairs(command_names) do
         assert(commands[name], 'Missing command ' .. name)
     end
-    H.equal(commands.DBObjects.nargs, '?')
+    H.equal(commands.SybaseObjects.nargs, '?')
     H.equal(commands.SybaseSource.nargs, '0')
     H.equal(commands.SybaseCancel.nargs, '0')
     H.equal(#vim.api.nvim_get_keymap 'n', normal_before)
@@ -129,7 +129,7 @@ end)
 
 H.case('object command reports the empty registry without a client call', function()
     capture()
-    vim.cmd.DBObjects()
+    vim.cmd.SybaseObjects()
     restore()
     assert(seen 'no registered connections')
 end)

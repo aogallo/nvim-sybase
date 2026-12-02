@@ -7,7 +7,7 @@
 --
 --   1. It unloads the buffer, and buffer-local variables do not survive an
 --      unload — `b:db` is gone, so `:DB` commands in the reopened query fall
---      back to whatever `:DBObjects` resolves. That can run a query against the
+--      back to whatever `:SybaseObjects` resolves. That can run a query against the
 --      wrong database, which is worse than a missing tab (FR-014, SC-007).
 --   2. It discards the text. The query's file does not exist until saved, so
 --      reopening shows an empty buffer with the right name (FR-013).

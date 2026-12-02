@@ -196,7 +196,7 @@ fail(
         and saved_notice.level == vim.log.levels.INFO,
     'US2: notification carries the full resolved path and filename',
     saved_notice,
-    '<DBObjects: saved <dest>/flow_db.usp_flow.sql>'
+    '<SybaseObjects: saved <dest>/flow_db.usp_flow.sql>'
 )
 local wrote_once = 0
 for _, p in ipairs(writes) do
