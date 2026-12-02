@@ -226,8 +226,10 @@ LIMITATIONS                                              *sybase-limitations*
 - Database names containing # may not round-trip through the legacy connection
   URL after the source buffer opens. The initial confirmation and retrieval
   guard still protect the read.
-- GitHub CI, the implementation PR/merge and release tags are separate from
-  local test results; no hosted CI or live support is certified here.
+- GitHub Actions runs editor tests on Neovim 0.10.0/0.12.1, formatting and help
+  generation for push and pull requests. Results are commit-specific:
+  https://github.com/aogallo/nvim-sybase/actions/workflows/ci.yml
+  Green CI does not certify live ASE support or authorize a merge/release.
 - The first release makes no supported sqsh claim and requires no completion
   or picker provider.
 

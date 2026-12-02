@@ -73,7 +73,12 @@ stylua --check lua plugin tests examples
 nvim --headless -u NONE -c 'helptags doc' -c 'qa!'
 ```
 
-CI YAML is authored in the CI Pipeline stage. These are the commands it must run; the dependency lock is `tests/dependencies.json`.
+`.github/workflows/ci.yml` runs the standalone harness and full suite on Neovim
+0.10.0 and 0.12.1, checks formatting with StyLua 2.4.1, and generates help tags.
+It runs on push and pull request with read-only repository permissions and
+SHA-pinned actions. Dadbod is provisioned at the revision recorded in
+`tests/dependencies.json`; no real ASE service or credentials are used.
+The personal dotfiles consumer selection remains a separate local check.
 
 Help tags alone do not validate the public API: `public_api_integration.lua`
 also checks documentation against the implemented facade and commands.
@@ -138,6 +143,7 @@ do not certify lossless execution round trips for them.
 ## Out of scope
 
 - Real Windows `isql` and ASE server acceptance: requires author validation.
-- GitHub Actions execution: the repository exists at aogallo/nvim-sybase, but
-  no hosted CI result is claimed for this implementation.
+- Real-client/platform acceptance is separate from the hosted editor checks.
+  Inspect [CI runs](https://github.com/aogallo/nvim-sybase/actions/workflows/ci.yml)
+  for each commit's actual hosted result; CI never queries a real ASE server.
 - Live credential validation: the suite uses placeholders and scripted clients only.

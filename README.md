@@ -3,8 +3,8 @@
 `nvim-sybase` extracts the Sybase adapter and database modules from a personal Neovim configuration into a reusable plugin. It keeps the existing Dadbod protocol, connection registry, object browsing, result recall, completion gate and query-draft behaviour, and adds a cancellable database → object → DDL wizard.
 
 Repository: [aogallo/nvim-sybase](https://github.com/aogallo/nvim-sybase).
-The implementation is being prepared for a pull request to `main`; the installation examples
-below apply once that PR is merged. Until then, use the local development option with the
+The implementation is proposed in [PR #1](https://github.com/aogallo/nvim-sybase/pull/1);
+the installation examples below apply once that PR is merged. Until then, use the local development option with the
 implementation checkout. No release tag or merge is implied by local verification.
 
 ## Requirements
@@ -233,7 +233,7 @@ Known limitations and scope boundaries:
 
 - Windows/ASE author acceptance with the real `isql` client and server is still pending.
 - Database names containing `#` may not round-trip through the legacy connection URL after the source buffer is opened. The initial confirmation and retrieval guard still protect the read.
-- CI has not run on GitHub for this implementation. Its PR, merge and any release tag are separate from local test results.
+- GitHub Actions checks push and pull requests with Neovim 0.10.0/0.12.1, StyLua and help-tag generation. See [CI runs](https://github.com/aogallo/nvim-sybase/actions/workflows/ci.yml) for the result of each commit. Green CI does not certify a live ASE environment or authorize a merge/release.
 - The first release does not claim supported `sqsh` behaviour or any completion/picker provider as mandatory.
 
 ## License
