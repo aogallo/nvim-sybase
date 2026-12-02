@@ -43,6 +43,7 @@ local function run()
         assert(vim.tbl_contains(components, arg[2]), 'Unknown suite: ' .. tostring(arg[2]))
         append(root .. '/tests/' .. arg[2] .. '_spec.lua')
         if arg[2] == 'adapter' then
+            append(root .. '/tests/adapter_lua_spec.lua')
             append(root .. '/tests/process_integration.lua')
             append(root .. '/tests/legacy/sybase_adapter_smoke.lua')
             append(root .. '/tests/legacy/sybase_objects_smoke.lua')
@@ -76,6 +77,7 @@ local function run()
             append(runtime .. '/lua/tests/' .. name .. '.lua')
         end
     elseif arg[1] == '--all' and #arg == 1 then
+        append(root .. '/tests/adapter_lua_spec.lua')
         for _, name in ipairs(components) do
             append(root .. '/tests/' .. name .. '_spec.lua')
         end

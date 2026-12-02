@@ -14,6 +14,14 @@ remain in the adapter for parity but are not a supported client claim.
 
 Neovim 0.10.0 or newer is required. Tests also run on 0.12.1.
 
+The required autoload/db/adapter/sybase.vim file is a minimal compatibility
+shim for Dadbod discovery and existing hook signatures, not the implementation.
+Internal lua/sybase/dadbod.lua owns configuration, argv, SQL, legacy source
+reconstruction and wizard framing/decoding. Legacy queries remain synchronous
+through db#systemlist; wizard operations use the shared Lua implementation
+directly with asynchronous processes. Dadbod discovery needs no plugin setup.
+This is Neovim-only, not a Vim-compatible or entirely Vimscript-free plugin.
+
  vim-dadbod                                                    *sybase-requirements*
  ------------------------------------------------------------------------------
 vim-dadbod is mandatory: https://github.com/tpope/vim-dadbod

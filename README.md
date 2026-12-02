@@ -23,6 +23,17 @@ Optional integrations:
 
 The plugin adds no default keymaps and does not require Neovim UI2 or a specific plugin manager.
 
+### Adapter implementation boundary
+
+`autoload/db/adapter/sybase.vim` is a required, minimal compatibility shim:
+Dadbod discovers and invokes its existing autoload hooks. Adapter configuration,
+argv, SQL, legacy source reconstruction and wizard framing/decoding live in the
+internal `lua/sybase/dadbod.lua` module. Legacy Dadbod queries remain synchronous
+through `db#systemlist`; wizard operations call the shared Lua preparation and
+decoding directly around an asynchronous process. This is a Neovim plugin, not
+a Vim-compatible or entirely Vimscript-free implementation. No setup is needed
+for Dadbod to discover the adapter.
+
 ## Installation
 
 Install from `aogallo/nvim-sybase` after the implementation reaches `main`.

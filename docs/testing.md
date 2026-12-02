@@ -60,8 +60,9 @@ migrated database regressions instead.
 
 Unknown suites, missing dependencies/fixtures and zero-case selections fail.
 The nine component suites contain 64 grouped cases (54 original plus correctness
-regressions); process, wizard and public boundary suites add 46 checks, alongside
-483 assertions in ten migrated legacy suites. Current total: 22 suites and 593
+regressions); process, wizard and public boundary suites add 47 checks, alongside
+483 assertions in ten migrated legacy suites. The Lua/autoload adapter boundary
+adds 11 grouped cases. Current total: 23 suites and 605
 passing assertions/cases on both 0.10.0 and 0.12.1. These mixed counts are not
 line coverage or a claim that every legacy assertion is a separate scenario.
 
@@ -86,11 +87,29 @@ also checks documentation against the implemented facade and commands.
 ## Suite map
 
 - Component suites: `tests/<component>_spec.lua`, six or more cases each.
-- Adapter boundary: `tests/process_integration.lua`, `tests/adapter_spec.lua` and the two migrated adapter smoke suites.
+- Adapter boundary: `tests/process_integration.lua`, `tests/adapter_spec.lua`,
+  `tests/adapter_lua_spec.lua` and the two migrated adapter smoke suites.
 - Wizard races: `tests/wizard_integration.lua` with the scripted `tests/fixtures/wizard_client.lua`.
 - Public surface: `tests/public_api_integration.lua` with real Dadbod autoload discovery and no private or optional providers.
 - Migrated legacy regressions: `tests/legacy/*.lua`.
 - Fakes never evaluate returned SQL. They emit protocol-safe text or scripted failures.
+
+### Lua/autoload compatibility boundary
+
+Dadbod still discovers `autoload/db/adapter/sybase.vim`; retain this required
+forwarding shim even though adapter implementation is owned by internal
+`lua/sybase/dadbod.lua`. The wizard calls Lua preparation/decoding directly,
+while legacy queries keep the synchronous `db#systemlist` boundary. No public
+Lua API was added.
+
+`--suite adapter` includes all five adapter/process/legacy suites (106 grouped
+cases/assertions). The new Lua suite checks every forwarding hook, real Dadbod
+discovery without setup, direct Lua parity for string/parsed URLs, zero-argument
+extensions, Vim boolean/list/dictionary and unknown-existence types, binary
+input copying, 255-byte catalog continuation, SQL quoting, editor-independent
+case matching and adversarial complete/incomplete DDL transport. Existing legacy
+fixtures and assertions remain intact; tests intercept Dadbod's normal boundary,
+not a new process or alternate SQL implementation.
 
 Correctness regressions cover credential-safe empty/unsupported browsing and
 diagnostic notices; complete marker/error-looking SQL bodies and rejected

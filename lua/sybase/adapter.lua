@@ -1,5 +1,6 @@
 local errors = require 'sybase.errors'
 local process = require 'sybase.process'
+local dadbod = require 'sybase.dadbod'
 local M = {}
 
 function M.valid_database(value)
@@ -22,7 +23,7 @@ function M.execute(request, callback)
         )
     local ok, prepared = false, nil
     if valid then
-        ok, prepared = pcall(vim.fn['db#adapter#sybase#_prepare'], request)
+        ok, prepared = pcall(dadbod._prepare, request)
     end
     if not ok then
         -- Validation failures obey the same deferred, exactly-once process seam.
@@ -42,7 +43,7 @@ function M.execute(request, callback)
             return
         end
         local decoded, value = pcall(
-            vim.fn['db#adapter#sybase#_decode'],
+            dadbod._decode,
             request,
             vim.split(outcome.value.stdout, '\n', { plain = true }),
             prepared.frame,
