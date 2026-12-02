@@ -7,6 +7,20 @@ Versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ---
 
+## [0.2.0] - 2026-12-02
+
+### Added
+
+- **DBUI connection source** — `SybaseSource` and `SybaseObjects` now read
+  connections from vim-dadbod-ui's `connections.json` automatically. Any
+  connection added via `:DBUI` (the "Add connection" prompt) is immediately
+  available without a separate `db-connections.lua` file. The Lua registry
+  still takes precedence when both sources define the same connection name.
+  The DBUI file location is resolved from `g:db_ui_save_location` with a
+  fallback to `stdpath('data')/db_ui/connections.json`.
+
+---
+
 ## [0.1.1] - 2026-12-02
 
 ### Fixed
@@ -56,5 +70,6 @@ Versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Full test suite: 23 suites, 605 assertions, runs against Neovim 0.10.0 and
   0.12.1 in CI.
 
+[0.2.0]: https://github.com/aogallo/nvim-sybase/compare/v0.1.1...v0.2.0
 [0.1.1]: https://github.com/aogallo/nvim-sybase/compare/v0.1.0...v0.1.1
 [0.1.0]: https://github.com/aogallo/nvim-sybase/releases/tag/v0.1.0
