@@ -318,8 +318,10 @@ end
 -- SQL: none
 -- Args: none
 -- Returns: nothing (a second call is a no-op via setup_done)
--- Side effects: creates the `User */DBExecutePre|Post` autocmds and the
---   reporting listener from M.setup_diagnostics()
+-- Side effects: creates the `User */DBExecutePre|Post` autocmds, the
+--   reporting listener from M.setup_diagnostics(), and a BufReadPost autocmd
+--   that strips Windows CRLF from .dbout result files and sets presentation
+--   options (nowrap, number off, clean display)
 function M.setup()
     if setup_done then
         return
@@ -334,6 +336,43 @@ function M.setup()
         pattern = '*/DBExecutePost',
         callback = on_post,
         desc = 'db_results: record last finished query result',
+    })
+    -- Strip Windows CRLF and apply clean display options on every .dbout open.
+    -- dadbod sets readonly/nomodifiable after this fires, so we write through
+    -- the modifiable flag explicitly and restore it; readonly is not set yet.
+    vim.api.nvim_create_autocmd('BufReadPost', {
+        pattern = '*.dbout',
+        callback = function(args)
+            local bufnr = args.buf
+            if not vim.api.nvim_buf_is_valid(bufnr) then
+                return
+            end
+            -- Strip \r from every line so Windows CRLF never appears in the result.
+            local lines = vim.api.nvim_buf_get_lines(bufnr, 0, -1, false)
+            local changed = false
+            for i, line in ipairs(lines) do
+                local stripped = line:gsub('\r$', '')
+                if stripped ~= line then
+                    lines[i] = stripped
+                    changed = true
+                end
+            end
+            if changed then
+                local was_modifiable = vim.bo[bufnr].modifiable
+                vim.bo[bufnr].modifiable = true
+                vim.api.nvim_buf_set_lines(bufnr, 0, -1, false, lines)
+                vim.bo[bufnr].modifiable = was_modifiable
+            end
+            -- Presentation: no line numbers, no wrap, consistent tab width.
+            local win = vim.fn.bufwinid(bufnr)
+            if win ~= -1 then
+                vim.wo[win].number = false
+                vim.wo[win].relativenumber = false
+                vim.wo[win].wrap = false
+                vim.wo[win].list = false
+            end
+        end,
+        desc = 'db_results: clean CRLF and set display options on result buffer',
     })
     M.setup_diagnostics()
 end

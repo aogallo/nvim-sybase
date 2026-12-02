@@ -180,7 +180,7 @@ end
 
 local command_specs = {
     {
-        name = 'DBObjects',
+        name = 'SybaseObjects',
         nargs = '?',
         action = function(args)
             return M.open_objects(args.args ~= '' and args.args or nil)

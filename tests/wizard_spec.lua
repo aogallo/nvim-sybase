@@ -178,6 +178,7 @@ H.case('fallback eligible connection selection', function()
         source_ddl = { success_source('selected_db', 'myproc') },
     }
     deps.connections = {
+        load = function() end,
         eligible_sybase = function()
             return {
                 { key = 'prod', label = 'prod' },

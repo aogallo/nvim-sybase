@@ -371,6 +371,10 @@ end
 
 choose_connection = function(req)
     req.phase = 'choosing_connection'
+    -- Reload the registry here so the picker reflects the current state even
+    -- when the plugin was just loaded (lazy trigger) and no DBUI enter has
+    -- happened yet to reload it.
+    deps.connections.load()
     local choices = deps.connections.eligible_sybase()
     if #choices == 0 then
         finish(

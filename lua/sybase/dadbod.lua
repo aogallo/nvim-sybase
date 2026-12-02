@@ -19,6 +19,20 @@ local function strip(text)
     return fn.substitute(text, [[^\s*\|\s\+$]], '', 'g')
 end
 
+-- strip_cr(lines): remove trailing \r from every line (Windows CRLF output).
+-- Called by: clean_result(), join_chunks()
+-- SQL: none
+-- Args: lines = raw output lines from isql on any platform
+-- Returns: a new list with every trailing \r removed
+-- Side effects: none
+local function strip_cr(lines)
+    local out = {}
+    for _, line in ipairs(lines) do
+        out[#out + 1] = fn.substitute(line, [[\r$]], '', '')
+    end
+    return out
+end
+
 local function starts(text, marker)
     return text:sub(1, #marker) == marker
 end
@@ -332,6 +346,7 @@ end
 local separator = [[^\s*[-=]\{3,}\s*$]]
 local function clean_result(out)
     local lines, i = {}, 1
+    out = strip_cr(out)
     while i <= #out do
         local line = out[i]
         if matches(line, [[^\s*Msg \d\+\s*,\s*Level \d\+]]) then
@@ -368,7 +383,7 @@ end
 -- ambiguity and lone-CR limitation. Lua slices here are byte-based, not Unicode.
 local function join_chunks(out)
     local text = ''
-    for _, line in ipairs(out) do
+    for _, line in ipairs(strip_cr(out)) do
         local t = fn.substitute(line, [[\s\+$]], '', '')
         if t == '~' then
             -- Catalog newline sentinel.
@@ -379,6 +394,8 @@ local function join_chunks(out)
         end
     end
     local lines = fn.split(text, '\n', 1)
+    -- strip_cr already removed \r from the input; this guards any \r that
+    -- survived concatenation inside a chunk (belt-and-suspenders for Windows).
     for i, line in ipairs(lines) do
         lines[i] = fn.substitute(line, [[\r$]], '', '')
     end

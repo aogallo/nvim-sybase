@@ -152,7 +152,7 @@ system isolation and short-lived credentials where that matters.
 ==============================================================================
 COMMANDS                                                      *sybase-commands*
 
-  :DBObjects[ name]       Browse objects; use the current connection or picker.
+  :SybaseObjects[ name]       Browse objects; use the current connection or picker.
   :SybaseSource           Start the database -> object -> DDL wizard.
   :DBCompletionToggle     Flip the completion gate.
   :DBCompletionRefresh    Retry completion health for this connection.

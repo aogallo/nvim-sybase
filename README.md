@@ -158,7 +158,7 @@ Passwords are passed to `isql` as `-P` arguments. Direct argv avoids shell inter
 
 | Command | Arguments | Purpose |
 |---|---|---|
-| `:DBObjects` | optional registry name | Browse objects. With no name, use the current buffer connection or pick a registry name. |
+| `:SybaseObjects` | optional registry name | Browse objects. With no name, use the current buffer connection or pick a registry name. |
 | `:SybaseSource` | none | Start the database → object → DDL wizard. |
 | `:DBCompletionToggle` | none | Flip the completion gate. |
 | `:DBCompletionRefresh` | none | Retry completion health for the current connection. |
