@@ -513,7 +513,8 @@ local function decode_source(request, out, frame)
             error 'E_DATABASE'
         elseif state == 1 then
             -- Body text is data: only the invocation-specific trailer gives status.
-            lines[#lines + 1] = line
+            -- Strip trailing \r so Windows CRLF output never reaches the buffer.
+            lines[#lines + 1] = line:gsub('\r$', '')
         elseif client_error(line) then
             error 'E_CLIENT_EXIT'
         elseif line:find(frame, 1, true) then

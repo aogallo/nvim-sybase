@@ -55,7 +55,12 @@ function M.load_dbui()
     end
     local result = {}
     for _, entry in ipairs(decoded) do
-        if type(entry) == 'table' and type(entry.name) == 'string' and type(entry.url) == 'string' and entry.url ~= '' then
+        if
+            type(entry) == 'table'
+            and type(entry.name) == 'string'
+            and type(entry.url) == 'string'
+            and entry.url ~= ''
+        then
             result[entry.name] = entry.url
         end
     end
