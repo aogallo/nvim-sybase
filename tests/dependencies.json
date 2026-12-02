@@ -1,0 +1,7 @@
+{
+  "vim-dadbod": {
+    "url": "https://github.com/tpope/vim-dadbod.git",
+    "revision": "6d1d41da4873a445c5605f2005ad2c68c99d8770",
+    "path": ".deps/vim-dadbod"
+  }
+}
