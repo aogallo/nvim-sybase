@@ -488,17 +488,39 @@ local function separator_of(line)
 end
 
 -- is_row_count(line): whether a line is the client's own row-count trailer.
--- Called by: compose_table()
+-- Called by: split_trailer()
 -- SQL: none
 -- Args: line = one line from the client's output
--- Returns: true for `(2 rows affected)` or `2 rows affected`
+-- Returns: the number of affected rows for `(2 rows affected)` or
+--   `2 rows affected`, nil for anything else
 -- Side effects: none
 --
--- The repetition guard, not a data row: the view counts the rows it shows, so a
--- trailer would inflate the count (FR4.1). Same shape dadbod.lua already
--- recognizes when it cleans result text.
-local function is_row_count(line)
-    return trim(line):match '^%(?%d+ rows? affected%)?$' ~= nil
+-- The trailer is the client's report about the statement, not a result row: it
+-- belongs in the view's summary line, where the row count already lives, and
+-- never in the body (FR4.1).
+local function row_count_of(line)
+    local count = trim(line):match '^%(?(%d+) rows? affected%)?$'
+    return count and tonumber(count)
+end
+
+-- split_trailer(lines): separate the affected-row trailers from the data lines.
+-- Called by: view_content()
+-- SQL: none
+-- Args: lines = the run's data lines
+-- Returns: the affected-row total (0 when the client reported none) and the
+--   lines with the trailers removed
+-- Side effects: none
+local function split_trailer(lines)
+    local affected, body = 0, {}
+    for _, line in ipairs(lines) do
+        local count = row_count_of(line)
+        if count then
+            affected = affected + count
+        else
+            body[#body + 1] = line
+        end
+    end
+    return affected, body
 end
 
 -- compose_table(lines): the client's tabular lines as columns and rows.
@@ -529,7 +551,7 @@ local function compose_table(lines)
     local rows = {}
     for i = at + 1, #lines do
         local line = lines[i]
-        if trim(line) ~= '' and not is_row_count(line) then
+        if trim(line) ~= '' then
             local fields = split_fields(line, separator_char)
             -- A wrapped or malformed row cannot be assigned to columns, so the
             -- whole response degrades to text instead of misaligning values.
@@ -596,9 +618,16 @@ end
 -- highlight (FR3.2), and a cancelled run is reported as a cancellation, never
 -- as a server error (FR3.4).
 local function view_content(outcome)
-    local data = outcome.rows or {}
+    local affected, data = split_trailer(outcome.rows or {})
     local composed = compose_table(data)
-    local count = composed and #composed.rows or #data
+    local count = composed and #composed.rows or 0
+    if not composed then
+        for _, line in ipairs(data) do
+            if trim(line) ~= '' then
+                count = count + 1
+            end
+        end
+    end
     local lines, spans = {}, {}
     local function add(text, group)
         lines[#lines + 1] = text
@@ -606,7 +635,19 @@ local function view_content(outcome)
             spans[#spans + 1] = { #lines, group }
         end
     end
-    add(('Result: %d %s'):format(count, count == 1 and 'row' or 'rows'), 'Title')
+    -- The summary carries both numbers: what the query returned, and what a
+    -- statement changed. A statement with no result set reports only the latter,
+    -- which is the whole of its output.
+    local affected_text = ('%d %s affected'):format(affected, affected == 1 and 'row' or 'rows')
+    if count == 0 and affected > 0 then
+        add(affected_text, 'Title')
+    else
+        local summary = ('Result: %d %s'):format(count, count == 1 and 'row' or 'rows')
+        if affected > 0 then
+            summary = summary .. ' · ' .. affected_text
+        end
+        add(summary, 'Title')
+    end
     if outcome.kind == 'failed' then
         add ''
         add('Server error', 'ErrorMsg')
@@ -629,9 +670,18 @@ local function view_content(outcome)
         for i, text in ipairs(render_table(composed)) do
             add(text, i == 1 and 'Title' or nil)
         end
-    else
-        for _, text in ipairs(data) do
-            add(text)
+    elseif count > 0 then
+        -- Text mode: the lines the table could not take, with the blank edges
+        -- the client wraps them in trimmed off.
+        local first, last = 1, #data
+        while first <= last and trim(data[first]) == '' do
+            first = first + 1
+        end
+        while last >= first and trim(data[last]) == '' do
+            last = last - 1
+        end
+        for i = first, last do
+            add(data[i])
         end
     end
     return lines, spans
