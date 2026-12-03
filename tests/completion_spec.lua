@@ -95,6 +95,21 @@ H.case('toggle makes no determination', function()
     assert(seen 'Database completion on')
 end)
 
+H.case('toggle advertises the mapping only when one exists', function()
+    local url = 'sybase://u:p@unit-toggle-key:5000/toggle_key_db'
+    local bufnr = sql_buffer(url)
+    completion._bind(bufnr)
+    clear_notices()
+    completion.toggle()
+    assert(seen 'Database completion')
+    assert(not seen '(<leader>')
+    vim.keymap.set('n', '<leader>Dc', '<cmd>DBCompletionToggle<cr>')
+    clear_notices()
+    completion.toggle()
+    assert(seen '(<leader>Dc)')
+    pcall(vim.keymap.del, 'n', '<leader>Dc')
+end)
+
 H.case('explicit refresh recovers a failed connection', function()
     local url = 'sybase://u:p@unit-refresh:5000/refresh_db'
     state:set_client 'fail'
