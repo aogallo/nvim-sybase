@@ -58,7 +58,9 @@ local setup_done = false
 
 -- Draft records by buffer number, and by display name as the fallback key so a
 -- wiped-and-recreated buffer is still recognised. Both keys are stored, per
--- data-model.md §1. A record never leaves this table: it is session memory.
+-- data-model.md §1. A record leaves this table only when M.forget() retires it
+-- because the buffer now represents a file on disk; otherwise it is session
+-- memory and nothing persists.
 local drafts_by_buf = {}
 local drafts_by_name = {}
 
@@ -287,6 +289,45 @@ function M.snapshot(bufnr)
     record.snapshot_taken_at = vim.loop and vim.loop.now() or nil
 end
 
+-- M.forget(bufnr)
+-- Purpose: stop treating a buffer as a query draft once it represents a file on
+--   disk, so the registry never snapshots it again and never reopens it under
+--   its old display name (FR3.1).
+-- Called by: db_objects.run_save_flow(), right after a successful write
+-- SQL: none
+-- Args: bufnr = buffer number
+-- Returns: nothing
+-- Side effects: removes the buffer's record from BOTH keys (drafts_by_buf and
+--   drafts_by_name). The buffer itself is untouched: its text, name, `b:db`,
+--   filetype and listing state are exactly as they were. A buffer with no
+--   record — or one whose record was already retired — is a no-op.
+function M.forget(bufnr)
+    if type(bufnr) ~= 'number' or bufnr <= 0 then
+        return
+    end
+    local record = drafts_by_buf[bufnr]
+    if not record and is_valid(bufnr) then
+        -- Same name-key fallback M.reopen uses: a wiped-and-recreated buffer is
+        -- recognised by the display name it currently carries. The tail of a
+        -- file name is not identity — two buffers can share it, and a saved
+        -- source keeps the object's name — so the record is only taken by name
+        -- when its own buffer is gone.
+        local candidate = drafts_by_name[vim.fn.fnamemodify(vim.api.nvim_buf_get_name(bufnr), ':t')]
+        if candidate and (candidate.bufnr == bufnr or not is_valid(candidate.bufnr)) then
+            record = candidate
+        end
+    end
+    if not record or (record.bufnr ~= bufnr and is_valid(record.bufnr)) then
+        return
+    end
+    if drafts_by_buf[record.bufnr] == record then
+        drafts_by_buf[record.bufnr] = nil
+    end
+    if record.display_name and drafts_by_name[record.display_name] == record then
+        drafts_by_name[record.display_name] = nil
+    end
+end
+
 -- M.reopen(bufnr)
 -- Purpose: restore what the close destroyed — language, connection, and the
 --   text if the buffer has none (FR-013, FR-014, FR-016; contract §2.2).
@@ -301,7 +342,19 @@ end
 --   connection cannot silently change which database a query acts on (FR-016).
 --   Never emits a message, and is a no-op with no matching draft record.
 function M.reopen(bufnr)
-    local record = drafts_by_buf[bufnr] or drafts_by_name[vim.fn.fnamemodify(vim.api.nvim_buf_get_name(bufnr), ':t')]
+    local record = drafts_by_buf[bufnr]
+    if not record and is_valid(bufnr) then
+        -- Name-key fallback for a wiped-and-recreated buffer, with the identity
+        -- check forget uses: the tail of a file name is not identity. The record
+        -- is only taken by name when it belongs to this buffer or its own buffer
+        -- is gone — the recreated case — never from a live buffer that happens
+        -- to share the name, which would restore one draft's connection into
+        -- another.
+        local candidate = drafts_by_name[vim.fn.fnamemodify(vim.api.nvim_buf_get_name(bufnr), ':t')]
+        if candidate and (candidate.bufnr == bufnr or not is_valid(candidate.bufnr)) then
+            record = candidate
+        end
+    end
     if not record or not is_valid(bufnr) then
         return
     end

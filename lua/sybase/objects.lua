@@ -27,6 +27,13 @@
 -- from different databases never collide) and an existing same-named file is
 -- never overwritten silently. Cancelling leaves everything untouched.
 --
+-- The save goes THROUGH the buffer, not beside it: the buffer takes the chosen
+-- path as its name and is written with `:write`, so afterwards it is not
+-- modified, a later `:w` targets the same file without `!`, and the draft
+-- registry stops treating it as a query draft. A failed write reverts the name
+-- and leaves the buffer modified, so the editor never claims a file it did not
+-- write.
+--
 -- Listing integrity (specs/010-dbobjects-listing-integrity, issue #92): a listing is
 -- only ever shown under a database the SERVER confirmed. The URL carries the
 -- request; `db#adapter#sybase#confirm_database()` carries the fact, and every
@@ -336,21 +343,126 @@ function M.needs_confirmation(dir, filename)
     return vim.fn.filereadable(vim.fs.joinpath(dir, filename)) == 1
 end
 
--- M.write_source(lines, dir, filename): write the opened source to disk.
--- Called by: M.run_save_flow(); exported for the save-flow tests
+-- failure_text(path, err): one-line, actionable reason for a failed save step.
+-- Called by: write_buffer()
 -- SQL: none
--- Args: lines = the exact buffer lines, dir = target directory,
---   filename = target file name
--- Returns: {ok=true, path=…} on success, {ok=false, error=…} when the write
---   failed or produced no readable file (FR-005/FR-009)
--- Side effects: writes the file
-function M.write_source(lines, dir, filename)
-    local path = vim.fs.joinpath(dir, filename)
+-- Args: path = the target path, err = whatever pcall() caught (may be nil)
+-- Returns: string — always names the path, and appends the editor's own error
+--   code when there is one, kept to a single line so a notification stays
+--   readable
+-- Side effects: none
+local function failure_text(path, err)
+    local code = type(err) == 'string' and err:match 'Vim:(E%d+:[^\n]*)'
+    if code then
+        return 'failed to write ' .. path .. ': Vim:' .. code
+    end
+    local text = type(err) == 'string' and err ~= '' and (err:gsub('\n.*$', '')) or nil
+    if text then
+        return 'failed to write ' .. path .. ': ' .. text
+    end
+    return 'failed to write ' .. path
+end
+
+-- write_lines(lines, path): the bufferless fallback write.
+-- Called by: M.write_source() when it is handed lines instead of a buffer (the
+--   record-shape unit test; every production path has a buffer)
+-- SQL: none
+-- Args: lines = lines to write, path = full target path
+-- Returns: {ok=true, path=…} / {ok=false, error=…}
+-- Side effects: writes the file directly; no buffer is touched, so the caller
+--   must not expect any editor state to follow the file
+local function write_lines(lines, path)
     local ok, err = pcall(vim.fn.writefile, lines, path)
     if ok and vim.fn.filereadable(path) == 1 then
         return { ok = true, path = path }
     end
-    return { ok = false, error = err or ('failed to write ' .. path) }
+    return { ok = false, error = failure_text(path, err) }
+end
+
+-- free_path(path, bufnr): make `path` available to bufnr, or explain why not.
+-- Called by: write_buffer()
+-- SQL: none
+-- Args: path = full target path, bufnr = the buffer about to take that name
+-- Returns: nil when the name is free, or an error string when another buffer
+--   holds unsaved changes for that path
+-- Side effects: discards (deletes) the buffer that owned the name when it has
+--   no unsaved changes, so `nvim_buf_set_name` cannot raise Vim:E95. The
+--   caller's own buffer is never a collision with itself, so saving twice to
+--   the same path is safe.
+local function free_path(path, bufnr)
+    local owner = vim.fn.bufnr(path)
+    if owner == -1 or owner == bufnr or not vim.api.nvim_buf_is_valid(owner) then
+        return nil
+    end
+    if vim.bo[owner].modified then
+        return path .. ' is open in another buffer with unsaved changes — save or close it first'
+    end
+    vim.api.nvim_buf_delete(owner, {})
+    return nil
+end
+
+-- write_buffer(bufnr, path): write the buffer's own text through its name.
+-- Called by: M.write_source()
+-- SQL: none
+-- Args: bufnr = the source buffer, path = full target path
+-- Returns: {ok=true, path=…} on success, {ok=false, error=…} otherwise
+-- Side effects: the buffer takes `path` as its name, then `:write` runs in it,
+--   so the editor's own state follows the file (name set, 'modified' cleared,
+--   BufWritePre/BufWritePost fire). A failed write restores the previous name
+--   and leaves the buffer modified, so it never claims a file it did not write.
+--
+-- The write uses `:write!`, and that bang is internal only: `nvim_buf_set_name`
+-- flags the buffer as "not read from `path`" (measured), so a plain `:write`
+-- over an existing file raises Vim:E13 — which would break both the
+-- overwrite-confirmed save and a second save to the same path. The dialog has
+-- already obtained the overwrite decision (needs_confirmation/confirm_overwrite)
+-- before this runs, and the developer never types the bang: a later plain `:w`
+-- works because by then the buffer owns a file it wrote itself (FR1.4).
+local function write_buffer(bufnr, path)
+    local blocked = free_path(path, bufnr)
+    if blocked then
+        return { ok = false, error = blocked }
+    end
+
+    local previous = vim.api.nvim_buf_get_name(bufnr)
+    local renamed, rename_error = pcall(vim.api.nvim_buf_set_name, bufnr, path)
+    if not renamed then
+        return { ok = false, error = failure_text(path, rename_error) }
+    end
+
+    local written, write_error = pcall(vim.api.nvim_buf_call, bufnr, function()
+        vim.cmd.write { bang = true, mods = { silent = true } }
+    end)
+    if written and vim.fn.filereadable(path) == 1 then
+        return { ok = true, path = path }
+    end
+
+    if vim.api.nvim_buf_is_valid(bufnr) then
+        pcall(vim.api.nvim_buf_set_name, bufnr, previous)
+        vim.bo[bufnr].modified = true
+    end
+    return { ok = false, error = failure_text(path, write_error) }
+end
+
+-- M.write_source(target, dir, filename): write the opened source through its buffer.
+-- Called by: M.run_save_flow(); exported for the save-flow tests
+-- SQL: none
+-- Args: target = the buffer holding the source text (what production always
+--   passes), or the lines themselves for the bufferless record-shape test;
+--   dir = target directory, filename = target file name
+-- Returns: {ok=true, path=…} on success, {ok=false, error=…} when the write
+--   failed or produced no readable file (FR-005/FR-009)
+-- Side effects: with a buffer, the buffer becomes the file — name assigned,
+--   `:write` performed through it — which is what clears 'modified' and makes a
+--   later `:w` target the same path without `!` (FR1.1–FR1.3). A name already
+--   owned by another buffer is resolved first (see free_path); a failed write
+--   reverts the name and leaves the buffer modified (FR2.4).
+function M.write_source(target, dir, filename)
+    local path = vim.fs.joinpath(dir, filename)
+    if type(target) ~= 'number' or target <= 0 or not vim.api.nvim_buf_is_valid(target) then
+        return write_lines(target, path)
+    end
+    return write_buffer(target, path)
 end
 
 -- resolve_typed_path(typed): normalize a typed save path.
@@ -459,27 +571,35 @@ local function confirm_overwrite(path, on_done)
     end)
 end
 
--- M.run_save_flow(row, lines): the full save dialog for one object source.
--- Called by: open_procedure_source() right after the source buffer opens;
---   exported for the save-flow tests
+-- M.run_save_flow(row, lines, bufnr): the full save dialog for one object source.
+-- Called by: open_procedure_source() and M.present_source() right after the
+--   source buffer opens; exported for the save-flow tests
 -- SQL: none
--- Args: row = picker row (name + database), lines = the opened source lines
+-- Args: row = picker row (name + database), lines = the opened source lines,
+--   bufnr = the buffer that holds them (the save goes through it, so it becomes
+--   the file); when it is absent the text is written without a buffer, which
+--   only the record-shape test does
 -- Returns: nothing (asynchronous)
 -- Side effects: always asks for a target (seeded at the startup root), then
 --   writes once — exactly one INFO notification with the full path on success,
---   one ERROR notification on failure; every cancel path is a no-op
---   (FR-001/FR-003/FR-005/FR-007/FR-008)
-function M.run_save_flow(row, lines)
+--   one ERROR notification on failure; every cancel path is a no-op. On success
+--   the draft-registry entry is retired (query_buffer.forget) while `b:db` and
+--   the filetype stay: the buffer is a file now, not a query draft
+--   (FR-001/FR-003/FR-005/FR-007/FR-008, FR2.3/FR2.5, FR3.1/FR3.2)
+function M.run_save_flow(row, lines, bufnr)
     pick_save_target(M.default_save_dir(), function(dir)
         if not dir then
             return
         end
         local filename = M.suggest_save_name(row.database, row.name)
         local function save()
-            local result = M.write_source(lines, dir, filename)
+            local result = M.write_source(bufnr or lines, dir, filename)
             if not result.ok then
                 vim.notify('SybaseObjects: ' .. result.error, vim.log.levels.ERROR)
                 return
+            end
+            if bufnr then
+                db_query_buffer.forget(bufnr)
             end
             vim.notify('SybaseObjects: saved ' .. result.path, vim.log.levels.INFO)
         end
@@ -531,7 +651,7 @@ function M.present_source(source)
         return nil, errors.new('E_PRESENTATION', 'presentation', 'The source buffer could not be opened.')
     end
 
-    M.run_save_flow({ name = source.object, database = source.database }, lines)
+    M.run_save_flow({ name = source.object, database = source.database }, lines, bufnr)
     return bufnr
 end
 
@@ -561,9 +681,10 @@ local function open_procedure_source(url, row)
         )
         return
     end
-    open_buffer(url, row.name, lines, row.database)
-    -- After the source opens, always ask where to save it (FR-001/FR-003).
-    M.run_save_flow(row, lines)
+    local bufnr = open_buffer(url, row.name, lines, row.database)
+    -- After the source opens, always ask where to save it (FR-001/FR-003). The
+    -- buffer is what gets saved, so the file and the editor agree afterwards.
+    M.run_save_flow(row, lines, bufnr)
 end
 
 -- open_row(url, row): dispatch one picker row to its open action.
