@@ -97,6 +97,53 @@ local function origin_label(run)
     return 'DB: query from ' .. name
 end
 
+-- row_count_of(line): the client's own row-count trailer, read as a number.
+-- Called by: split_trailer(), hide_row_count_trailer()
+-- SQL: none
+-- Args: line = one line from the client's output
+-- Returns: the number of affected rows for `(2 rows affected)` or
+--   `2 rows affected`, nil for anything else
+-- Side effects: none
+--
+-- The trailer is the client's report about the statement, not a result row:
+-- the view renders it in its summary line, and the preview dadbod opens is
+-- spared it (FR4.1).
+local function row_count_of(line)
+    local count = trim(line):match '^%(?(%d+) rows? affected%)?$'
+    return count and tonumber(count)
+end
+
+-- hide_row_count_trailer(bufnr): drop the trailer lines from the preview buffer.
+-- Called by: on_post()
+-- SQL: none
+-- Args: bufnr = dadbod's preview buffer over the run's output file, or a number
+--   that no longer maps to a buffer
+-- Returns: nothing
+-- Side effects: replaces the buffer's text without its trailers and clears its
+--   modified flag. Best effort by design: the file is left untouched, so the
+--   view still reads the trailer from it and the count stays available, and a
+--   buffer dadbod has already dropped is simply skipped.
+local function hide_row_count_trailer(bufnr)
+    if type(bufnr) ~= 'number' or bufnr <= 0 or not vim.api.nvim_buf_is_valid(bufnr) then
+        return
+    end
+    local kept, dropped = {}, false
+    for _, line in ipairs(vim.api.nvim_buf_get_lines(bufnr, 0, -1, false)) do
+        if row_count_of(line) then
+            dropped = true
+        else
+            kept[#kept + 1] = line
+        end
+    end
+    if not dropped then
+        return
+    end
+    -- The preview is read-only and unlisted: write the text, then clear the flag
+    -- the write sets, or the editor would offer to save a buffer nobody edits.
+    vim.api.nvim_buf_set_lines(bufnr, 0, -1, false, kept)
+    vim.bo[bufnr].modified = false
+end
+
 -- on_pre(): mark the latest query as still running.
 -- Called by: the `User */DBExecutePre` autocmd registered in M.setup()
 -- SQL: none
@@ -129,6 +176,7 @@ local function on_post(args)
     slot.running = false
     slot.outcome = nil
     slot.lines = nil
+    hide_row_count_trailer(slot.bufnr)
 end
 
 -- M._current_slot(): the per-session record of the last finished run.
@@ -485,22 +533,6 @@ local function separator_of(line)
         return nil
     end
     return char
-end
-
--- is_row_count(line): whether a line is the client's own row-count trailer.
--- Called by: split_trailer()
--- SQL: none
--- Args: line = one line from the client's output
--- Returns: the number of affected rows for `(2 rows affected)` or
---   `2 rows affected`, nil for anything else
--- Side effects: none
---
--- The trailer is the client's report about the statement, not a result row: it
--- belongs in the view's summary line, where the row count already lives, and
--- never in the body (FR4.1).
-local function row_count_of(line)
-    local count = trim(line):match '^%(?(%d+) rows? affected%)?$'
-    return count and tonumber(count)
 end
 
 -- split_trailer(lines): separate the affected-row trailers from the data lines.

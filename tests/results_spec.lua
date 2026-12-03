@@ -388,3 +388,28 @@ H.case('a statement trailer rides the summary next to the row count', function()
     end
     close(win, nil, path)
 end)
+
+H.case('the preview buffer loses the statement trailer and the file keeps it', function()
+    reset_slot()
+    local path = fixture { 'col1|col2', '----|----', 'a   |1', '(1 row affected)' }
+    -- dadbod's preview is a buffer over the output file; make one like it.
+    local bufnr = vim.fn.bufadd(path)
+    vim.fn.bufload(bufnr)
+    vim.bo[bufnr].buflisted = false
+    vim.bo[bufnr].readonly = true
+
+    fire('DBExecutePost', path)
+    clear_notices()
+
+    for _, line in ipairs(vim.api.nvim_buf_get_lines(bufnr, 0, -1, false)) do
+        H.equal(line:find('rows affected', 1, true), nil)
+    end
+    -- Rewriting the text must not leave the preview looking unsaved.
+    H.equal(vim.bo[bufnr].modified, false)
+    -- The file still carries it, so the view can report what was affected.
+    H.equal(vim.fn.readfile(path), { 'col1|col2', '----|----', 'a   |1', '(1 row affected)' })
+
+    local win = results.show()
+    H.equal(view_lines(win)[1], 'Result: 1 row · 1 row affected')
+    close(win, bufnr, path)
+end)
