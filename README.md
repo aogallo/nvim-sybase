@@ -288,6 +288,12 @@ connection has been determined usable, and on a connection of another scheme
 always, because the plugin has no opinion about it. With `:DBCompletionToggle`
 off, Sybase buffers stay closed and other schemes are left alone.
 
+`sybase.completion_enabled()` reports the same answer for the current buffer, so
+it is not a reading of the switch: with `:DBCompletionToggle` off it still
+returns `true` in a buffer bound to another scheme, because that provider is not
+this plugin's to close. Use `:DBCompletionToggle` itself, or
+`sybase.completion_toggle()`, to change the switch.
+
 ## LazyVim notes
 
 vim-dadbod-ui renders its own notifications in a bottom float by default,
