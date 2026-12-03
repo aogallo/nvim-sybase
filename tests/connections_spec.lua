@@ -14,6 +14,9 @@ local function capture()
 end
 
 local function reload()
+    -- Each case starts from an empty g:dbs so assertions compare against the
+    -- registry file written by that case only.
+    vim.g.dbs = nil
     package.loaded['sybase.connections'] = nil
     return require 'sybase.connections'
 end
@@ -85,7 +88,7 @@ H.case('mixed schemes produce redacted eligible choices', function()
     H.equal(vim.inspect(loaded.eligible_sybase()):find('sybase://', 1, true), nil)
 end)
 
-H.case('dbui connections.json is read as secondary source', function()
+H.case('dbui connections.json feeds the plugin without duplicating g:dbs', function()
     local path = scratch .. '/component-connections.lua'
     registry(path, { lua_conn = 'sybase://u:p@h:5000/lua_db' })
     vim.env.NVIM_DB_CONNECTIONS = path
@@ -101,9 +104,15 @@ H.case('dbui connections.json is read as secondary source', function()
     vim.g.db_ui_save_location = scratch .. '/db_ui'
 
     local loaded = reload()
-    -- Both sources merged; Lua registry wins on conflict.
-    H.equal(vim.g.dbs['dbui_conn'], 'sybase://u:p@h:5000/dbui_db')
-    H.equal(vim.g.dbs['lua_conn'], 'sybase://u:p@h:5000/lua_db')
+    -- DBUI lists its own connections.json, so its entries — and any Lua entry
+    -- sharing a name with one — must never reach g:dbs: that copy is the
+    -- duplicate-connection bug (issue #9).
+    H.equal(vim.g.dbs['dbui_conn'], nil)
+    H.equal(vim.g.dbs['lua_conn'], nil)
+    -- The plugin's own pickers still see both sources; Lua wins on conflict.
+    H.equal(loaded.registry()['dbui_conn'], 'sybase://u:p@h:5000/dbui_db')
+    H.equal(loaded.registry()['lua_conn'], 'sybase://u:p@h:5000/lua_db')
+    H.equal(#loaded.eligible_sybase(), 2)
 
     vim.g.db_ui_save_location = nil
 end)

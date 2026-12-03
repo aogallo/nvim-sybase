@@ -88,13 +88,20 @@ function M.default_save_dir()
     return startup_root or vim.fn.getcwd()
 end
 
--- registry_urls(): the saved connection registry.
+-- registry_urls(): the saved connection registry, including DBUI-only entries.
 -- Called by: default_url(), M.open()
--- SQL: none (reads g:dbs, loaded by db_connections.lua)
+-- SQL: none (reads the merged view owned by sybase.connections)
 -- Args: none
--- Returns: table<name, url> — g:dbs or {} before db_connections.lua loaded
+-- Returns: table<name, url>; falls back to g:dbs when the module is unavailable
 -- Side effects: none
 local function registry_urls()
+    -- Only consult the module when it is already loaded: requiring it here
+    -- would publish the registry as a side effect. In normal use setup() loads
+    -- it first, so DBUI-only connections are visible to the name lookup.
+    local connections = package.loaded['sybase.connections']
+    if connections and type(connections.registry) == 'function' then
+        return connections.registry()
+    end
     return vim.g.dbs or {}
 end
 
