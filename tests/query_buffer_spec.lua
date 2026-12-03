@@ -103,3 +103,32 @@ H.case('forget drops the draft record and leaves the buffer untouched', function
     H.equal(vim.api.nvim_buf_get_lines(bufnr, 0, -1, false), { '' })
     H.equal(vim.bo[bufnr].filetype, 'text')
 end)
+
+H.case('a shared file name is not identity for forget or reopen', function()
+    -- The save flow renames the buffer to its file, so it and a later draft of
+    -- the same object can carry the same tail while both are alive. Acting on
+    -- one must never reach the other's record.
+    local saved = qb.open(URL, 'shared', { 'select 1' }, 'app')
+    qb.forget(saved)
+    vim.api.nvim_buf_set_name(saved, '/tmp/shared/app.shared.sql')
+    H.equal(tail(saved), 'app.shared.sql')
+
+    local draft = qb.open(URL, 'shared', { 'select 2' }, 'app')
+    qb.snapshot(draft)
+    H.equal(tail(draft), 'app.shared.sql')
+
+    -- forget on the saved buffer finds no record of its own and leaves the live
+    -- draft alone.
+    qb.forget(saved)
+    vim.api.nvim_buf_set_lines(draft, 0, -1, false, {})
+    qb.reopen(draft)
+    H.equal(vim.api.nvim_buf_get_lines(draft, 0, -1, false), { 'select 2' })
+
+    -- reopen on the saved buffer does not inherit the draft's connection or
+    -- language either.
+    vim.bo[saved].filetype = 'text'
+    vim.b[saved].db = 'sqlserver://sa@unit-other:1433/other_db'
+    qb.reopen(saved)
+    H.equal(vim.bo[saved].filetype, 'text')
+    H.equal(vim.b[saved].db, 'sqlserver://sa@unit-other:1433/other_db')
+end)

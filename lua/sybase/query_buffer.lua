@@ -308,10 +308,16 @@ function M.forget(bufnr)
     local record = drafts_by_buf[bufnr]
     if not record and is_valid(bufnr) then
         -- Same name-key fallback M.reopen uses: a wiped-and-recreated buffer is
-        -- recognised by the display name it currently carries.
-        record = drafts_by_name[vim.fn.fnamemodify(vim.api.nvim_buf_get_name(bufnr), ':t')]
+        -- recognised by the display name it currently carries. The tail of a
+        -- file name is not identity — two buffers can share it, and a saved
+        -- source keeps the object's name — so the record is only taken by name
+        -- when its own buffer is gone.
+        local candidate = drafts_by_name[vim.fn.fnamemodify(vim.api.nvim_buf_get_name(bufnr), ':t')]
+        if candidate and (candidate.bufnr == bufnr or not is_valid(candidate.bufnr)) then
+            record = candidate
+        end
     end
-    if not record then
+    if not record or (record.bufnr ~= bufnr and is_valid(record.bufnr)) then
         return
     end
     if drafts_by_buf[record.bufnr] == record then
@@ -336,7 +342,19 @@ end
 --   connection cannot silently change which database a query acts on (FR-016).
 --   Never emits a message, and is a no-op with no matching draft record.
 function M.reopen(bufnr)
-    local record = drafts_by_buf[bufnr] or drafts_by_name[vim.fn.fnamemodify(vim.api.nvim_buf_get_name(bufnr), ':t')]
+    local record = drafts_by_buf[bufnr]
+    if not record and is_valid(bufnr) then
+        -- Name-key fallback for a wiped-and-recreated buffer, with the identity
+        -- check forget uses: the tail of a file name is not identity. The record
+        -- is only taken by name when it belongs to this buffer or its own buffer
+        -- is gone — the recreated case — never from a live buffer that happens
+        -- to share the name, which would restore one draft's connection into
+        -- another.
+        local candidate = drafts_by_name[vim.fn.fnamemodify(vim.api.nvim_buf_get_name(bufnr), ':t')]
+        if candidate and (candidate.bufnr == bufnr or not is_valid(candidate.bufnr)) then
+            record = candidate
+        end
+    end
     if not record or not is_valid(bufnr) then
         return
     end
