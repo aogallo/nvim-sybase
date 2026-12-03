@@ -1,11 +1,17 @@
--- Summon the last finished dadbod query result from any tab and window.
+-- Summon and render the last finished dadbod query result.
 --
 -- dadbod renders each query result in a preview window (`:pedit`) backed by a
 -- `nobuflisted`/`bufhidden=delete` buffer over a temp `.dbout` file. Dadbod
 -- publishes `User */DBExecutePre|Post` autocmds whose match name is that output
 -- file; this module records the finished result (file path + buffer) in a single
--- per-session slot and `<leader>qr` either focuses its window or reopens the
--- file when the preview window was closed.
+-- per-session slot, and `:SybaseResults` (or `require('sybase').show_result()`)
+-- opens this plugin's own read-only view of it: the client's table realigned to
+-- its widest content, the number of data rows it shows, and the server's
+-- complaints kept in a block apart from the data.
+--
+-- The view composes the text the client already returned, from the `.dbout`
+-- file; it never re-runs the query and never writes a copy of the result, so a
+-- result whose file is gone is reported as lost instead of shown stale.
 --
 -- The native dadbod `DB: Query finished in ...` command-line echo stays (not
 -- configurable upstream). This module never alters query execution and never
@@ -23,7 +29,21 @@ local function notify(message, level)
     vim.notify(message, level)
 end
 
-local slot = { outfile = nil, bufnr = nil, running = false, outcome = nil, lines = nil, query_buf = nil }
+local slot = {
+    outfile = nil,
+    bufnr = nil,
+    running = false,
+    outcome = nil,
+    lines = nil,
+    query_buf = nil,
+    view = nil,
+    view_outfile = nil,
+}
+
+-- The name of the view's own scratch buffer. It is never a file: it gives the
+-- split a readable title and lets a rebuilt buffer be recognized without ever
+-- touching the client's output file.
+local VIEW_NAME = 'sybase://results'
 
 local setup_done = false
 local diagnostics_done = false
@@ -96,7 +116,9 @@ end
 -- Args: args.match = the matched event pattern, which dadbod fires as
 --   `<output file>/DBExecutePost` (the `*` in the registered pattern)
 -- Returns: nothing
--- Side effects: writes slot.outfile/slot.bufnr and clears slot.running
+-- Side effects: writes slot.outfile/slot.bufnr, clears slot.running, and drops
+--   the previous run's classification so the view can never render an old
+--   outcome over a new file
 --
 -- The `:h` is load-bearing and easy to misread: it strips the trailing
 -- `DBExecutePost` component and leaves the .dbout file itself. Taking `:t` or
@@ -105,13 +127,16 @@ local function on_post(args)
     slot.outfile = vim.fn.fnamemodify(args.match, ':h')
     slot.bufnr = vim.fn.bufnr(slot.outfile)
     slot.running = false
+    slot.outcome = nil
+    slot.lines = nil
 end
 
 -- M._current_slot(): the per-session record of the last finished run.
 -- Called by: the diagnostics listener in M.setup_diagnostics(), and the tests
 -- SQL: none
 -- Args: none
--- Returns: the slot table (outfile, bufnr, running, outcome, lines)
+-- Returns: the slot table (outfile, bufnr, running, outcome, lines, query_buf,
+--   view, view_outfile)
 -- Side effects: none
 function M._current_slot()
     return slot
@@ -377,33 +402,300 @@ function M.setup()
     M.setup_diagnostics()
 end
 
--- apply_drawer_options(bufnr): put a summoned result back in drawer shape.
--- Called by: M.show(), on the re-open path only
+-- read_result_lines(path): the client's own output text, without CRLF noise.
+-- Called by: M.show(), when the view has to be built or rebuilt from disk
 -- SQL: none
--- Args: bufnr = the result buffer just created by `:pedit`
+-- Args: path = the recorded .dbout output file
+-- Returns: the file's lines, or nil when the file is missing or unreadable
+-- Side effects: none (one read-only filesystem access, no buffer, no write)
+local function read_result_lines(path)
+    if vim.fn.filereadable(path) ~= 1 then
+        return nil
+    end
+    local ok, lines = pcall(vim.fn.readfile, path)
+    if not ok then
+        return nil
+    end
+    -- dadbod writes the client's stdout verbatim; on Windows that can carry a
+    -- trailing CR per line, which the BufReadPost handler strips from the file
+    -- buffer and this path strips from the view's source.
+    for i, line in ipairs(lines) do
+        lines[i] = line:gsub('\r$', '')
+    end
+    return lines
+end
+
+-- split_fields(line, separator_char): one table line split into its columns.
+-- Called by: compose_table()
+-- SQL: none
+-- Args: line = a header or data line from the client's output;
+--   separator_char = the client's column separator, where ' ' means the default
+--   isql layout that pads columns with spaces
+-- Returns: a list of trimmed fields, empty fields included
+-- Side effects: none
+--
+-- The default layout separates columns with two or more spaces, so a single
+-- space is part of the value and is never a column break.
+local function split_fields(line, separator_char)
+    local text = trim(line)
+    local fields = {}
+    local from = 1
+    while true do
+        local first, last
+        if separator_char == ' ' then
+            first, last = text:find('%s%s+', from)
+        else
+            local at = text:find(separator_char, from, true)
+            first = at
+            last = at and at + #separator_char - 1 or nil
+        end
+        if not first then
+            fields[#fields + 1] = trim(text:sub(from))
+            break
+        end
+        fields[#fields + 1] = trim(text:sub(from, first - 1))
+        from = last + 1
+    end
+    return fields
+end
+
+-- separator_of(line): the client's column separator, read off its dashes line.
+-- Called by: compose_table()
+-- SQL: none
+-- Args: line = a candidate underline line from the client's output
+-- Returns: the separator character, or nil when the line is not dashes
+-- Side effects: none
+--
+-- isql underlines each column with dashes joined by the column separator. A line
+-- of dashes alone is the default space-padded layout; a repeated non-dash
+-- character is a custom `-s` separator and is kept as-is (FR2.2).
+local function separator_of(line)
+    local text = trim(line)
+    if text:match '^%-%-%-+$' then
+        return ' '
+    end
+    local char = text:match '^%-+(.)'
+    if not char then
+        return nil
+    end
+    -- Every non-dash character must be that same separator, once per column
+    -- break: a mixed line like `----+---|----` is not a client underline.
+    local breaks = text:gsub('%-+', '')
+    if breaks == '' or breaks ~= char:rep(#breaks) then
+        return nil
+    end
+    return char
+end
+
+-- is_row_count(line): whether a line is the client's own row-count trailer.
+-- Called by: compose_table()
+-- SQL: none
+-- Args: line = one line from the client's output
+-- Returns: true for `(2 rows affected)` or `2 rows affected`
+-- Side effects: none
+--
+-- The repetition guard, not a data row: the view counts the rows it shows, so a
+-- trailer would inflate the count (FR4.1). Same shape dadbod.lua already
+-- recognizes when it cleans result text.
+local function is_row_count(line)
+    return trim(line):match '^%(?%d+ rows? affected%)?$' ~= nil
+end
+
+-- compose_table(lines): the client's tabular lines as columns and rows.
+-- Called by: view_content()
+-- SQL: none
+-- Args: lines = the run's data lines, in the order the server returned them
+-- Returns: { header, separator, rows, separator_char } -- header is the header's
+--   fields, separator is the client's raw dashes line, rows is a list of field
+--   lists, separator_char is the client's column separator -- or nil when the
+--   shape is not recognized, in which case the view shows the lines as text (A1)
+-- Side effects: none
+local function compose_table(lines)
+    local at
+    for i = 2, #lines do
+        if separator_of(lines[i]) then
+            at = i
+            break
+        end
+    end
+    if not at then
+        return nil
+    end
+    local separator_char = separator_of(lines[at])
+    local header = split_fields(lines[at - 1], separator_char)
+    if #header == 0 then
+        return nil
+    end
+    local rows = {}
+    for i = at + 1, #lines do
+        local line = lines[i]
+        if trim(line) ~= '' and not is_row_count(line) then
+            local fields = split_fields(line, separator_char)
+            -- A wrapped or malformed row cannot be assigned to columns, so the
+            -- whole response degrades to text instead of misaligning values.
+            if #fields ~= #header then
+                return nil
+            end
+            rows[#rows + 1] = fields
+        end
+    end
+    return { header = header, separator = lines[at], rows = rows, separator_char = separator_char }
+end
+
+-- render_table(composed): a recognized table realigned to its widest content.
+-- Called by: view_content()
+-- SQL: none
+-- Args: composed = the structure returned by compose_table()
+-- Returns: the header line, the underline, then one line per row, each column
+--   padded to the widest header or value in that column and joined by the
+--   client's separator (FR2.2, FR2.3)
+-- Side effects: none
+local function render_table(composed)
+    local columns = #composed.header
+    local widths = {}
+    local function measure(fields)
+        for i = 1, columns do
+            local width = vim.fn.strdisplaywidth(fields[i] or '')
+            if width > (widths[i] or 0) then
+                widths[i] = width
+            end
+        end
+    end
+    measure(composed.header)
+    for _, fields in ipairs(composed.rows) do
+        measure(fields)
+    end
+    local function line(fields)
+        local cells = {}
+        for i = 1, columns do
+            local value = fields[i] or ''
+            cells[i] = value .. (' '):rep(widths[i] - vim.fn.strdisplaywidth(value))
+        end
+        return table.concat(cells, composed.separator_char)
+    end
+    local underline = {}
+    for i = 1, columns do
+        underline[i] = ('-'):rep(widths[i])
+    end
+    local lines = { line(composed.header), table.concat(underline, composed.separator_char) }
+    for _, fields in ipairs(composed.rows) do
+        lines[#lines + 1] = line(fields)
+    end
+    return lines
+end
+
+-- view_content(outcome): the view's text and the lines that carry a highlight.
+-- Called by: fill_view()
+-- SQL: none
+-- Args: outcome = the run's RunOutcome (its `rows` are the data lines)
+-- Returns: lines (the buffer text) and spans ({ line, group } pairs, 1-based)
+-- Side effects: none
+--
+-- Order is the requirement's: the count, then the server's complaints, then the
+-- rows (FR3.3, FR4.1). The complaint block never shares the data region's
+-- highlight (FR3.2), and a cancelled run is reported as a cancellation, never
+-- as a server error (FR3.4).
+local function view_content(outcome)
+    local data = outcome.rows or {}
+    local composed = compose_table(data)
+    local count = composed and #composed.rows or #data
+    local lines, spans = {}, {}
+    local function add(text, group)
+        lines[#lines + 1] = text
+        if group then
+            spans[#spans + 1] = { #lines, group }
+        end
+    end
+    add(('Result: %d %s'):format(count, count == 1 and 'row' or 'rows'), 'Title')
+    if outcome.kind == 'failed' then
+        add ''
+        add('Server error', 'ErrorMsg')
+        for _, complaint in ipairs(outcome.complaints or {}) do
+            for _, piece in ipairs(vim.split(complaint.text, '\n', { plain = true })) do
+                add(piece, 'ErrorMsg')
+            end
+        end
+        if count > 0 then
+            add ''
+        end
+    elseif outcome.kind == 'cancelled' then
+        add ''
+        add('Query cancelled', 'WarningMsg')
+        if count > 0 then
+            add ''
+        end
+    end
+    if composed then
+        for i, text in ipairs(render_table(composed)) do
+            add(text, i == 1 and 'Title' or nil)
+        end
+    else
+        for _, text in ipairs(data) do
+            add(text)
+        end
+    end
+    return lines, spans
+end
+
+-- create_view(): a scratch buffer for the rendered result.
+-- Called by: M.show(), when no view buffer exists yet
+-- SQL: none
+-- Args: none
+-- Returns: the new buffer number
+-- Side effects: allocates an unlisted buffer, names it VIEW_NAME when that name
+--   is free, and applies the view's options. No window, no file, no write.
+local function create_view()
+    local bufnr = vim.api.nvim_create_buf(false, false)
+    -- A surviving buffer with the same name would raise E95; an unnamed view is
+    -- still a correct view, so the name is best effort.
+    pcall(vim.api.nvim_buf_set_name, bufnr, VIEW_NAME)
+    return bufnr
+end
+
+-- view_options(bufnr): the presentation contract of the view buffer.
+-- Called by: fill_view(), open_view()
+-- SQL: none
+-- Args: bufnr = the view buffer
 -- Returns: nothing
--- Side effects: sets `buflisted=false`, `bufhidden=delete`, `readonly=true` and
---   `modifiable=false` -- dadbod's own four settings for a result drawer. Note
---   that `nomodifiable` is not an option name: it is expressed as
---   `modifiable=false` (measured -- `vim.bo[b].nomodifiable` is E5108).
---   `:pedit` re-derives buffer options from the file on every re-open, so a
---   result that was dismissed and summoned back would otherwise take a tab in
---   bufferline -- generated output is not something to work in (FR-018, R-0008).
---   Applying them after `:pedit` is the only correct order: `:pedit` is what
---   resets them.
-local function apply_drawer_options(bufnr)
+-- Side effects: makes the buffer a read-only scratch buffer that is not a work
+--   buffer and carries no modified flag (FR5.1, FR5.2). `bufhidden=delete` is
+--   what lets a closed window discard the view, so the next summon rebuilds it
+--   from the output file instead of showing a stale one (FR1.5).
+local function view_options(bufnr)
+    vim.bo[bufnr].buftype = 'nofile'
     vim.bo[bufnr].bufhidden = 'delete'
+    vim.bo[bufnr].swapfile = false
+    vim.bo[bufnr].buflisted = false
     vim.bo[bufnr].readonly = true
     vim.bo[bufnr].modifiable = false
-    vim.bo[bufnr].buflisted = false
+    vim.bo[bufnr].modified = false
+end
+
+-- fill_view(bufnr, outcome): write the rendered result into the view buffer.
+-- Called by: M.show()
+-- SQL: none
+-- Args: bufnr = the view buffer, outcome = the run's RunOutcome
+-- Returns: nothing
+-- Side effects: replaces the buffer's text and highlights, then restores the
+--   read-only, unmodified state (FR5.2, FR5.4). Touches no file (FR5.3).
+local function fill_view(bufnr, outcome)
+    local lines, spans = view_content(outcome)
+    vim.bo[bufnr].modifiable = true
+    vim.api.nvim_buf_set_lines(bufnr, 0, -1, false, lines)
+    vim.api.nvim_buf_clear_namespace(bufnr, -1, 0, -1)
+    for _, span in ipairs(spans) do
+        vim.api.nvim_buf_add_highlight(bufnr, -1, span[2], span[1] - 1, 0, -1)
+    end
+    vim.bo[bufnr].modifiable = false
+    vim.bo[bufnr].modified = false
 end
 
 -- focus_win_for(bufnr): move the cursor to a window showing bufnr.
--- Called by: M.show() (both the already-open and the reopened paths)
+-- Called by: open_view()
 -- SQL: none
 -- Args: bufnr = buffer number
 -- Returns: the focused window id, or nil when the buffer is not visible in any
---   window (`:pedit` shows it without focusing it, so this is required)
+--   window (a buffer can be alive without a window, and then a split is needed)
 -- Side effects: changes the current window; prefers a window in the current tab
 local function focus_win_for(bufnr)
     local wins = vim.fn.win_findbuf(bufnr)
@@ -422,15 +714,40 @@ local function focus_win_for(bufnr)
     return target
 end
 
--- M.show(): summon the last finished query result (`<leader>qr`).
--- Called by: the `<leader>qr` mapping in nvim/lua/config/editor.lua
--- SQL: none (reads the recorded dadbod output file)
+-- open_view(bufnr): show the view buffer, focused, in a horizontal split.
+-- Called by: M.show()
+-- SQL: none
+-- Args: bufnr = the view buffer
+-- Returns: the window id showing it
+-- Side effects: focuses an existing window that shows the buffer, or opens one
+--   below the current window; re-applies the buffer and window presentation, so
+--   a reopened view comes back read-only and without a modified flag (FR1.3,
+--   FR5.4)
+local function open_view(bufnr)
+    local win = focus_win_for(bufnr)
+    if not win then
+        vim.cmd 'belowright split'
+        vim.api.nvim_win_set_buf(0, bufnr)
+        win = vim.api.nvim_get_current_win()
+    end
+    vim.wo[win].number = false
+    vim.wo[win].relativenumber = false
+    vim.wo[win].wrap = false
+    vim.wo[win].list = false
+    view_options(bufnr)
+    return win
+end
+
+-- M.show(): open the view of the last finished query result.
+-- Called by: `:SybaseResults` and `require('sybase').show_result()`
+-- SQL: none (reads the recorded dadbod output file; never queries the server)
 -- Args: none
--- Returns: the window id the result ended up in, or nil when a query is still
+-- Returns: the window id the view ended up in, or nil when a query is still
 --   running / nothing was recorded / the output file is gone (each notifies)
--- Side effects: focuses an existing result window, or `:pedit`s the output
---   file back into the preview window, restores its drawer options (unlisted,
---   read-only, `bufhidden=delete` -- FR-018) and focuses it
+-- Side effects: builds or refills a read-only scratch buffer from the output
+--   file, opens it in a horizontal split below the current window (or focuses
+--   its window when it is already visible), and never writes any file (FR1.6,
+--   FR5.3)
 function M.show()
     if slot.running then
         vim.notify('db_results: query still running', vim.log.levels.INFO)
@@ -441,24 +758,39 @@ function M.show()
         return nil
     end
 
-    if slot.bufnr and slot.bufnr > 0 and vim.api.nvim_buf_is_valid(slot.bufnr) then
-        return focus_win_for(slot.bufnr)
+    -- A live view for the current run is the whole answer: focusing it must not
+    -- rebuild anything, and must not create a second buffer (FR1.4). A buffer
+    -- that lost its window is kept but unloaded (`bufhidden=delete`) and has no
+    -- content to show, so only a loaded buffer counts as live; an unloaded one
+    -- is refilled below instead of being replaced by a second view buffer.
+    local known = nil
+    if slot.view and vim.api.nvim_buf_is_valid(slot.view) then
+        known = slot.view
+    end
+    if known and vim.api.nvim_buf_is_loaded(known) and slot.view_outfile == slot.outfile then
+        return open_view(known)
     end
 
-    if vim.fn.filereadable(slot.outfile) == 1 then
-        -- `:pedit` shows the result in the preview window but never moves the
-        -- cursor into it (`:h preview-window`); focus it explicitly so summon
-        -- lands the developer on the result.
-        vim.cmd.pedit(vim.fn.fnameescape(slot.outfile))
-        local bufnr = vim.fn.bufnr(slot.outfile)
-        if bufnr > 0 then
-            apply_drawer_options(bufnr)
-        end
-        return focus_win_for(bufnr) or vim.api.nvim_get_current_win()
+    local lines = read_result_lines(slot.outfile)
+    if not lines then
+        -- No copy is kept on purpose: a result whose file died is reported, not
+        -- rendered from a stale buffer (FR1.6, decision Q4).
+        vim.notify('db_results: output file no longer exists (' .. slot.outfile .. ')', vim.log.levels.WARN)
+        return nil
     end
 
-    vim.notify('db_results: output file no longer exists (' .. slot.outfile .. ')', vim.log.levels.WARN)
-    return nil
+    local outcome = slot.outcome
+    if not outcome or outcome.kind == 'unreadable' then
+        -- An unreadable run keeps no lines in its outcome, and the notice asks
+        -- the developer to inspect the response in full: the file is the only
+        -- source of that text, so the view classifies it here.
+        outcome = M.classify(lines, outcome and { exit_status = 1 } or {})
+    end
+    local bufnr = known or create_view()
+    fill_view(bufnr, outcome)
+    slot.view = bufnr
+    slot.view_outfile = slot.outfile
+    return open_view(bufnr)
 end
 
 return M

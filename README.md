@@ -210,6 +210,7 @@ Passwords are passed to `isql` as `-P` arguments. Direct argv avoids shell inter
 |---|---|---|
 | `:SybaseObjects` | optional registry name | Browse objects. With no name, use the current buffer connection or pick one (including DBUI-only connections). |
 | `:SybaseSource` | none | Start the database → object → DDL wizard. |
+| `:SybaseResults` | none | Open the read-only view of the last finished `:DB` result. |
 | `:DBCompletionToggle` | none | Flip the completion gate. |
 | `:DBCompletionRefresh` | none | Retry completion health for the current connection. |
 | `:SybaseCancel` | none | Cancel the current pending wizard operation. No-op when nothing is pending. |
@@ -243,6 +244,26 @@ require('which-key').add { { '<leader>D', group = 'database' } }
 
 Inside the vim-dadbod-ui drawer, DBUI's own buffer-local keys stay untouched;
 the mappings above are global.
+
+## Result view
+
+`:SybaseResults` (and `require('sybase').show_result()`) opens the last finished
+`:DB` result in the plugin's own buffer, in a horizontal split below the current
+window:
+
+- the table is realigned to its widest content, keeping the client's column
+  separator and the server's row order;
+- the first line counts the data rows the view shows;
+- when the server answered with `Msg N, Level N` complaints, their full text is
+  shown in a block above the table; a cancelled run is reported as a
+  cancellation, not as a server error;
+- summoning it again focuses the same view, and a closed view is rebuilt from
+  the output file.
+
+The view never re-runs the query, never writes a file and keeps no copy of the
+result: when dadbod's `.dbout` file is gone, the plugin says so and opens
+nothing. The buffer is a scratch buffer — read-only, no modified flag, no tab in
+your buffer list.
 
 ## Completion gate and blink.cmp
 
