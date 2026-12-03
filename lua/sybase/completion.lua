@@ -349,10 +349,18 @@ function M.enabled(bufnr)
     end
     bufnr = bufnr or vim.api.nvim_get_current_buf()
     local binding = bindings[bufnr]
-    if not binding or not binding.connection then
-        return false
+    local connection = binding and binding.connection
+    if not connection then
+        -- A connection can appear without a bind event, for example a `:DB url`
+        -- run in a buffer that was already open: the buffer carries b:db and the
+        -- ledger knows nothing about it yet. Reading the URL is enough to keep
+        -- the plugin's promise for other schemes without binding anything here
+        -- (this function stays read-only); a Sybase URL stays closed as unknown
+        -- until the next bind determines it.
+        local url = db_context.url_from_buffer(bufnr)
+        return type(url) == 'string' and url ~= '' and not db_context.is_sybase(url)
     end
-    if not db_context.is_sybase(binding.connection) then
+    if not db_context.is_sybase(connection) then
         return true
     end
     if not gate.enabled then

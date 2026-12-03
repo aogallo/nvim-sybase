@@ -176,6 +176,21 @@ H.case('sybase connections keep the usability rule', function()
     H.equal(completion.enabled(), false)
 end)
 
+H.case('a connection that arrived without a bind event is still read', function()
+    -- `:DB sqlserver://…` in an already-open buffer sets b:db with no
+    -- FileType/BufEnter after it: no binding exists, and the plugin must not
+    -- close another scheme's provider just because the ledger is empty.
+    state:reset()
+    local foreign = sql_buffer 'postgres://dev@unit-foreign:5432/foreign_db'
+    H.equal(completion.enabled(), true)
+    -- A Sybase URL with no binding stays closed: unknown is not usable.
+    local sybase = sql_buffer 'sybase://u:p@unit-unbound:5000/late_db'
+    H.equal(completion.enabled(), false)
+    -- Neither path may bind or pre-warm as a side effect.
+    H.equal(harness.provider.fetch_calls, 0)
+    H.equal(state:calls(), 0)
+end)
+
 H.case('provider helper is gated and loads no engine', function()
     local sybase = require 'sybase'
     local provider = sybase.completion_provider()
