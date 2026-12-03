@@ -59,10 +59,10 @@ suites. After removal it correctly fails for missing files; use `--all` for the
 migrated database regressions instead.
 
 Unknown suites, missing dependencies/fixtures and zero-case selections fail.
-The nine component suites contain 64 grouped cases (54 original plus correctness
+The nine component suites contain 65 grouped cases (54 original plus correctness
 regressions); process, wizard and public boundary suites add 47 checks, alongside
 483 assertions in ten migrated legacy suites. The Lua/autoload adapter boundary
-adds 11 grouped cases. Current total: 23 suites and 605
+adds 11 grouped cases. Current total: 23 suites and 608
 passing assertions/cases on both 0.10.0 and 0.12.1. These mixed counts are not
 line coverage or a claim that every legacy assertion is a separate scenario.
 

@@ -319,14 +319,31 @@ local function state_label()
     return gate.enabled and 'on' or 'off'
 end
 
+-- The plugin installs no keymap, so the hint and the which-key relabel follow
+-- whichever documented mapping the user actually created instead of assuming
+-- one. <leader>Dc is the README example; <leader>qc is the older suggestion.
+local completion_keys = { '<leader>Dc', '<leader>qc' }
+
+local function mapped_key()
+    for _, key in ipairs(completion_keys) do
+        if vim.fn.maparg(key, 'n') ~= '' then
+            return key
+        end
+    end
+    return nil
+end
+
 -- A keymap description is captured when the keymap is set, so the label can
 -- only track the switch by re-registering the binding on every change
 -- (research.md R-0031).
 local function relabel()
+    -- Fall back to the older suggestion when neither mapping exists so the
+    -- live-state label keeps working for existing which-key setups.
+    local key = mapped_key() or '<leader>qc'
     pcall(function()
         require('which-key').add {
             {
-                '<leader>qc',
+                key,
                 desc = 'database: DB completion (' .. state_label() .. ')',
             },
         }
@@ -338,7 +355,8 @@ end
 function M.toggle()
     gate.enabled = not gate.enabled
     gate.change_count = gate.change_count + 1
-    notify('Database completion ' .. state_label() .. ' (<leader>qc)')
+    local key = mapped_key()
+    notify('Database completion ' .. state_label() .. (key and (' (' .. key .. ')') or ''))
     relabel()
 end
 

@@ -1,18 +1,19 @@
 # nvim-sybase
 
-`nvim-sybase` extracts the Sybase adapter and database modules from a personal Neovim configuration into a reusable plugin. It keeps the existing Dadbod protocol, connection registry, object browsing, result recall, completion gate and query-draft behaviour, and adds a cancellable database → object → DDL wizard.
+Sybase ASE support for [vim-dadbod](https://github.com/tpope/vim-dadbod): the
+`sybase://` adapter, a connection registry, an object browser, a cancellable
+database → object → DDL wizard, result recall and a completion gate.
 
 Repository: [aogallo/nvim-sybase](https://github.com/aogallo/nvim-sybase).
-The implementation is proposed in [PR #1](https://github.com/aogallo/nvim-sybase/pull/1);
-the installation examples below apply once that PR is merged. Until then, use the local development option with the
-implementation checkout. No release tag or merge is implied by local verification.
+Install it from `main` or from a tagged release; the examples below need no
+local checkout.
 
 ## Requirements
 
 - Neovim **0.10.0** or newer. The test suite also runs on 0.12.1.
 - [vim-dadbod](https://github.com/tpope/vim-dadbod) is mandatory. The plugin reports `E_DEPENDENCY` on setup or first action if Dadbod is missing; it does not crash editor startup.
 - An ASE-compatible `isql` client on `PATH`, or an explicit client path. The first release supports **isql only**; legacy `sqsh` branches remain in the adapter for parity but are not a supported first-release client.
-- A trusted Lua connection registry. See [Connections](#connections).
+- At least one connection: vim-dadbod-ui's saved connections or the trusted Lua registry. See [Connections](#connections).
 
 Optional integrations:
 
@@ -21,7 +22,8 @@ Optional integrations:
 - Any `vim.ui.select` implementation, such as [telescope.nvim](https://github.com/nvim-telescope/telescope.nvim) or [fzf-lua](https://github.com/ibhagwan/fzf-lua), for nicer pickers. The plugin has no direct picker dependency.
 - [which-key.nvim](https://github.com/folke/which-key.nvim) and [blink.cmp](https://github.com/saghen/blink.cmp) are accepted optional consumers, never required at load time.
 
-The plugin adds no default keymaps and does not require Neovim UI2 or a specific plugin manager.
+The plugin adds no default keymaps and does not require Neovim UI2 or a
+specific plugin manager. Suggested mappings are in [Keymaps](#keymaps).
 
 ### Adapter implementation boundary
 
@@ -35,8 +37,6 @@ a Vim-compatible or entirely Vimscript-free implementation. No setup is needed
 for Dadbod to discover the adapter.
 
 ## Installation
-
-Install from `aogallo/nvim-sybase` after the implementation reaches `main`.
 
 ### lazy.nvim
 
@@ -122,20 +122,22 @@ require('sybase').setup { client = 'isql' }
 
 `plugin/sybase.lua` registers the commands. `require('sybase')` itself only loads the public facade: it does not read secrets, spawn a client, install keymaps or register commands.
 
-### Local development
-
-To test a working checkout before its PR is merged, use the manual runtimepath
-configuration above with that checkout's actual path. With lazy.nvim, replace
-`'aogallo/nvim-sybase'` with `dir = '~/dev/projects/nvim-sybase'` and keep
-`main = 'sybase'`. Do not ask a manager to clone uncommitted working files.
-The author's dotfiles temporarily use `NVIM_SYBASE_PATH` (default
-`~/dev/projects/nvim-sybase`) until the implementation can be installed from `main`.
-
 ## Quick start
 
-1. Create `db-connections.lua` under `stdpath('config')` (normally `~/.config/nvim`), or point `NVIM_DB_CONNECTIONS` to your existing registry file.
-2. Install an ASE-compatible `isql`.
-3. Configure the plugin once.
+1. **Add a connection.** Pick whichever path matches your setup:
+
+   - **With vim-dadbod-ui** — open `:DBUI`, use *Add connection*, and enter a
+     `sybase://` URL. DBUI saves it to its own `connections.json`; nvim-sybase
+     reads that file automatically, so nothing else is needed.
+   - **Without vim-dadbod-ui** — create `db-connections.lua` under
+     `stdpath('config')` (normally `~/.config/nvim`) that returns a table of
+     names to `sybase://` URLs, or point `NVIM_DB_CONNECTIONS` at an existing
+     registry file. See [Connections](#connections) for the format.
+
+2. Install an ASE-compatible `isql` client and put it on `PATH` (or pass its
+   path in `setup`).
+
+3. Configure the plugin once:
 
 ```lua
 require('sybase').setup {
@@ -156,20 +158,49 @@ The same value can be passed as `setup { client = 'c:\\sql65\\BINN\\ISQL.EXE' }`
 
 ## Connections
 
-The trusted registry is a Lua file returning a table that maps a connection name to a `sybase://` URL:
+A connection is a vim-dadbod URL in the standard shape:
 
-```lua
--- ~/.config/nvim/db-connections.lua — keep this file private.
-local user = assert(os.getenv('SYBASE_USER'), 'SYBASE_USER is required')
-local password = assert(os.getenv('SYBASE_PASSWORD'), 'SYBASE_PASSWORD is required')
-local host = os.getenv('SYBASE_HOST') or 'localhost'
-
-return {
-  ase_dev = ('sybase://%s:%s@%s:5000/master'):format(user, password, host),
-}
+```text
+sybase://user:password@host:5000/database
 ```
 
-The file is executable Lua. Load only a file you trust; a syntax error or non-table result produces one sanitized warning and no replacement credentials. The registry is reloaded when a `dbui` buffer is entered.
+Dadbod's own documentation covers URL options and per-adapter behaviour:
+[vim-dadbod `:h dadbod`](https://github.com/tpope/vim-dadbod#usage).
+
+nvim-sybase reads two sources, in this order of precedence:
+
+1. **The trusted Lua registry** (highest precedence). A Lua file returning a
+   table of connection names to URLs:
+
+   ```lua
+   -- ~/.config/nvim/db-connections.lua — keep this file private.
+   local user = assert(os.getenv('SYBASE_USER'), 'SYBASE_USER is required')
+   local password = assert(os.getenv('SYBASE_PASSWORD'), 'SYBASE_PASSWORD is required')
+   local host = os.getenv('SYBASE_HOST') or 'localhost'
+
+   return {
+     ase_dev = ('sybase://%s:%s@%s:5000/master'):format(user, password, host),
+   }
+   ```
+
+   The file is executable Lua. Load only a file you trust; a syntax error or
+   non-table result produces one sanitized warning and no replacement
+   credentials. It wins over the DBUI file when both define the same name.
+
+2. **vim-dadbod-ui's `connections.json`** (lower precedence). The plugin reads
+   `g:db_ui_save_location .. '/connections.json'`
+   (`~/.local/share/db_ui/connections.json` by default) so connections added
+   through `:DBUI` are available to `:SybaseSource` and `:SybaseObjects`
+   without a separate Lua file. A missing, unreadable or malformed file is
+   silently ignored.
+
+   These entries are never copied into `g:dbs`. vim-dadbod-ui lists its own
+   file, so republishing them would show every saved connection twice in the
+   drawer. DBUI-only connections therefore appear once in the drawer, and this
+   plugin reads the same file for its own pickers.
+
+The registry reloads when a `dbui` buffer is entered, when the source wizard
+starts, and when the object browser opens its connection picker.
 
 Passwords are passed to `isql` as `-P` arguments. Direct argv avoids shell interpolation, but the password can still be visible to local process inspection. Use operating-system isolation and short-lived credentials where that matters.
 
@@ -177,13 +208,53 @@ Passwords are passed to `isql` as `-P` arguments. Direct argv avoids shell inter
 
 | Command | Arguments | Purpose |
 |---|---|---|
-| `:SybaseObjects` | optional registry name | Browse objects. With no name, use the current buffer connection or pick a registry name. |
+| `:SybaseObjects` | optional registry name | Browse objects. With no name, use the current buffer connection or pick one (including DBUI-only connections). |
 | `:SybaseSource` | none | Start the database → object → DDL wizard. |
 | `:DBCompletionToggle` | none | Flip the completion gate. |
 | `:DBCompletionRefresh` | none | Retry completion health for the current connection. |
 | `:SybaseCancel` | none | Cancel the current pending wizard operation. No-op when nothing is pending. |
 
 Existing commands are never overwritten. A conflict is reported as `E_COMMAND_CONFLICT` with a sanitized notice.
+
+## Keymaps
+
+The plugin ships no mappings, so nothing is taken away from your configuration.
+Pick a group that does not collide with your distribution. On **LazyVim**,
+`<leader>d` already belongs to Debug/DAP, so use a different prefix — for
+example `<leader>D` (capital) for database work:
+
+```lua
+local map = vim.keymap.set
+map('n', '<leader>Do', '<cmd>SybaseObjects<cr>', { desc = 'Sybase: browse objects' })
+map('n', '<leader>Ds', '<cmd>SybaseSource<cr>', { desc = 'Sybase: object source' })
+map('n', '<leader>Dc', '<cmd>DBCompletionToggle<cr>', { desc = 'Sybase: toggle completion' })
+map('n', '<leader>Dr', '<cmd>DBCompletionRefresh<cr>', { desc = 'Sybase: refresh completion' })
+map('n', '<leader>Dx', '<cmd>SybaseCancel<cr>', { desc = 'Sybase: cancel pending request' })
+map('n', '<leader>Dq', function()
+  require('sybase').show_result()
+end, { desc = 'Sybase: last query result' })
+```
+
+If you use which-key, register the group so its help reads clearly:
+
+```lua
+require('which-key').add { { '<leader>D', group = 'database' } }
+```
+
+Inside the vim-dadbod-ui drawer, DBUI's own buffer-local keys stay untouched;
+the mappings above are global.
+
+## LazyVim notes
+
+vim-dadbod-ui renders its own notifications in a bottom float by default,
+which does not match LazyVim's notification style. Make it use `vim.notify`
+(and therefore LazyVim/Noice) before DBUI loads:
+
+```lua
+vim.g.db_ui_use_nvim_notify = true
+```
+
+That covers the DBUI "Connected to db …" and query-progress messages as well.
 
 ## Source wizard
 
@@ -263,6 +334,7 @@ Known limitations and scope boundaries:
 
 - Windows/ASE author acceptance with the real `isql` client and server is still pending.
 - Database names containing `#` may not round-trip through the legacy connection URL after the source buffer is opened. The initial confirmation and retrieval guard still protect the read.
+- A Lua registry entry whose name also exists in vim-dadbod-ui's `connections.json` is hidden from `g:dbs` to avoid duplicates. This plugin's commands use the Lua URL; DBUI itself keeps using its own saved entry.
 - GitHub Actions checks push and pull requests with Neovim 0.10.0/0.12.1, StyLua and help-tag generation. See [CI runs](https://github.com/aogallo/nvim-sybase/actions/workflows/ci.yml) for the result of each commit. Green CI does not certify a live ASE environment or authorize a merge/release.
 - The first release does not claim supported `sqsh` behaviour or any completion/picker provider as mandatory.
 

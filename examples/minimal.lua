@@ -1,7 +1,7 @@
 -- Minimal vim.pack configuration (for Neovim builds that provide vim.pack).
 -- Repository: https://github.com/aogallo/nvim-sybase
--- Use after the implementation PR is merged. On Neovim 0.10, use the manual
--- runtimepath or another manager configuration from README.md instead.
+-- On Neovim 0.10 (which has no vim.pack), use the manual runtimepath or
+-- another manager configuration from README.md instead.
 vim.pack.add {
     'https://github.com/tpope/vim-dadbod',
     'https://github.com/aogallo/nvim-sybase',

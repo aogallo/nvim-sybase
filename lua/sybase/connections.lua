@@ -1,9 +1,13 @@
--- The existing trusted Lua registry remains the only credential source.
--- vim-dadbod-ui's connections.json is read as a secondary source when present,
--- so connections added via DBUI are available without a separate db-connections.lua.
+-- The trusted Lua registry is published to g:dbs for Dadbod (and any adapter).
+-- vim-dadbod-ui's connections.json is read as a secondary source, but only for
+-- this plugin's own pickers: DBUI already lists its own file, so publishing
+-- those entries in g:dbs makes every connection appear twice in its drawer.
 -- Precedence: Lua registry > DBUI file > g:dbs already in memory.
 local M = {}
 local warned = false
+
+-- Last loaded sources, kept so registry() can answer without re-reading files.
+local sources = { lua = {}, dbui = {} }
 
 local function warn()
     if not warned then
@@ -67,34 +71,74 @@ function M.load_dbui()
     return result
 end
 
-function M.load()
-    local path = M.resolve_path()
-    -- Start from the DBUI file so the Lua registry can override any entry.
-    local registry = M.load_dbui()
+-- M.load_lua(): read the trusted Lua registry.
+-- Called by: M.load()
+-- Returns: table<name, url> — entries from the Lua file; empty table when the
+--   file is absent or unreadable, and one sanitized warning when it is malformed
+-- Side effects: none
+local function load_lua(path)
+    if vim.fn.filereadable(path) ~= 1 then
+        return {}
+    end
+    local chunk = loadfile(path)
+    if not chunk then
+        warn()
+        return {}
+    end
+    local ok, loaded = pcall(chunk)
+    if not ok or type(loaded) ~= 'table' then
+        warn()
+        return {}
+    end
+    local entries = {}
+    for key, url in pairs(loaded) do
+        entries[key] = url
+    end
+    return entries
+end
 
-    if vim.fn.filereadable(path) == 1 then
-        local chunk = loadfile(path)
-        if chunk then
-            local ok, loaded = pcall(chunk)
-            if ok and type(loaded) == 'table' then
-                -- Lua registry wins: overwrite any DBUI entry with the same name.
-                for k, v in pairs(loaded) do
-                    registry[k] = v
-                end
-            else
-                warn()
-            end
-        else
-            warn()
+-- M.registry(): the merged view used by this plugin's pickers and lookups.
+-- Called by: M.eligible_sybase(), M.resolve(), sybase.objects
+-- Returns: table<name, url> — current g:dbs overlaid by the DBUI file, then by
+--   the Lua registry (Lua wins on a name conflict)
+-- Side effects: none; the returned table is a copy
+function M.registry()
+    local merged = {}
+    for key, url in pairs(vim.g.dbs or {}) do
+        merged[key] = url
+    end
+    for key, url in pairs(sources.dbui) do
+        merged[key] = url
+    end
+    for key, url in pairs(sources.lua) do
+        merged[key] = url
+    end
+    return merged
+end
+
+function M.load()
+    local dbui = M.load_dbui()
+    local lua = load_lua(M.resolve_path())
+
+    -- Publish only the Lua registry to g:dbs. DBUI entries are deliberately
+    -- left out (issue #9): vim-dadbod-ui reads connections.json itself, so a
+    -- published copy shows every saved connection twice. A Lua entry whose name
+    -- already exists in the DBUI file is skipped for the same reason; the
+    -- merged registry() still resolves it to the Lua URL.
+    local entries = {}
+    for key, url in pairs(lua) do
+        if dbui[key] == nil then
+            entries[key] = url
         end
     end
-    vim.g.dbs = registry
-    return vim.deepcopy(registry)
+    vim.g.dbs = entries
+    sources = { lua = lua, dbui = dbui }
+    return M.registry()
 end
 
 function M.eligible_sybase()
     local choices = {}
-    for key, url in pairs(vim.g.dbs or {}) do
+    for key, url in pairs(M.registry()) do
         if type(key) == 'string' and type(url) == 'string' and url:match '^sybase://' then
             choices[#choices + 1] = { key = key, label = key:match '^[%w_%- ]+$' and key or 'Sybase connection' }
         end
@@ -106,7 +150,7 @@ function M.eligible_sybase()
 end
 
 function M.resolve(key)
-    local url = (vim.g.dbs or {})[key]
+    local url = M.registry()[key]
     if type(url) ~= 'string' or not url:match '^sybase://' then
         return nil,
             require('sybase.errors').new(
