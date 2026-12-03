@@ -144,5 +144,60 @@ H.case('missing provider is isolated', function()
     H.equal(state:calls(), 0)
 end)
 
+H.case('foreign-scheme connections stay open and unobserved', function()
+    local url = 'sqlserver://sa:secret@unit-sqlserver:1433/foreign_db'
+    state:reset()
+    local bufnr = sql_buffer(url)
+    completion._bind(bufnr)
+    -- FR1.1: the plugin has no opinion about another adapter's connection.
+    H.equal(completion.enabled(), true)
+    -- FR2.1: opening the buffer must not create a ledger entry or pre-warm.
+    completion._open(bufnr)
+    H.equal(completion._state(url), nil)
+    H.equal(harness.provider.fetch_calls, 0)
+    H.equal(state:calls(), 0)
+    -- FR1.3: the switch only governs the buffers this plugin owns.
+    completion._set_enabled(false)
+    H.equal(completion.enabled(), true)
+    completion._set_enabled(true)
+end)
+
+H.case('sybase connections keep the usability rule', function()
+    local url = 'sybase://u:p@unit-schema:5000/schema_db'
+    local bufnr = sql_buffer(url)
+    completion._bind(bufnr)
+    H.equal(completion.enabled(), false)
+    completion._force(url, 'usable')
+    H.equal(completion.enabled(), true)
+    completion._force(url, 'undetermined')
+    H.equal(completion.enabled(), false)
+    local bare = sql_buffer(nil)
+    completion._bind(bare)
+    H.equal(completion.enabled(), false)
+end)
+
+H.case('provider helper is gated and loads no engine', function()
+    local sybase = require 'sybase'
+    local provider = sybase.completion_provider()
+    H.equal(type(provider), 'table')
+    H.equal(provider.name, 'vim_dadbod_completion')
+    H.equal(provider.module, 'vim_dadbod_completion.blink')
+    H.equal(type(provider.enabled), 'function')
+
+    local url = 'mysql://u:p@unit-mysql:3306/foreign_db'
+    local bufnr = sql_buffer(url)
+    completion._bind(bufnr)
+    H.equal(provider.enabled(), true)
+
+    vim.bo[bufnr].filetype = 'lua'
+    completion._bind(bufnr)
+    H.equal(provider.enabled(), false)
+
+    vim.bo[bufnr].filetype = 'mysql'
+    completion._bind(bufnr)
+    H.equal(provider.enabled(), true)
+    H.equal(package.loaded['blink.cmp'], nil)
+end)
+
 state:restore()
 vim.notify = original_notify

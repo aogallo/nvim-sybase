@@ -125,7 +125,7 @@ end
 
 do
     local bufnr = sql_buffer(nil)
-    fail(gate_for(bufnr) == false, 'unbound SQL buffer is closed', gate_for(bufnr), false)
+    fail(gate_for(bufnr) == false, 'SQL buffer without a connection stays closed', gate_for(bufnr), false)
 end
 
 do

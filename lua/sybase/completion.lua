@@ -222,11 +222,23 @@ local function run_determination(bufnr, connection, trigger)
     end
 end
 
---- M.determine(connection, trigger, bufnr): run one determination.
---- Not reachable from the gate or the provider, only from the deliberate
---- triggers below.
+-- M.determine(connection, trigger, bufnr): run one determination.
+-- Called by: maybe_determine(), M.refresh() and the DBExecutePre update hook
+-- SQL: none (the pre-warm reaches the client through the provider's cache fill)
+-- Args: connection = sybase:// URL; trigger = event name; bufnr = buffer to warm
+-- Returns: nothing
+-- Side effects: may run one client call through the provider and notify once
+--   when the connection is unusable
+--
+-- Not reachable from the gate or the provider, only from the deliberate
+-- triggers below.
 function M.determine(connection, trigger, bufnr)
     if type(connection) ~= 'string' or connection == '' or not bufnr then
+        return
+    end
+    if not db_context.is_sybase(connection) then
+        -- The gate governs sybase:// only; another scheme never enters the
+        -- ledger and is never pre-warmed (FR2.1).
         return
     end
     local entry = entry_for(connection)
@@ -266,42 +278,84 @@ function M.determine(connection, trigger, bufnr)
     end
 end
 
---- M.maybe_determine(bufnr, trigger): the per-buffer decision.
---- Called from buffer open for query buffers. A connection already judged
---- usable or unusable is left alone, so opening more buffers on it neither
---- re-attempts nor re-notifies.
+-- maybe_determine(bufnr, trigger): the per-buffer decision.
+-- Called by: M.setup()'s FileType/BufEnter autocmd and the M._open test seam
+-- SQL: none (the determination itself may run one client call)
+-- Args: bufnr = bound buffer; trigger = the event that asked for it
+-- Returns: nothing
+-- Side effects: may run one determination for a sybase:// connection
+--
+-- A connection already judged usable or unusable is left alone, so opening more
+-- buffers on it neither re-attempts nor re-notifies. A buffer bound to another
+-- adapter's URL is linked but never determined: the gate does not own that
+-- connection, so it must gain no ledger entry and no pre-warm (FR2.1).
 local function maybe_determine(bufnr, trigger)
     local binding = bindings[bufnr]
     if not binding or not binding.connection then
+        return
+    end
+    if not db_context.is_sybase(binding.connection) then
         return
     end
     M.determine(binding.connection, trigger, bufnr)
 end
 
 --------------------------------------------------------------------------------
+-- Filetype eligibility
+--------------------------------------------------------------------------------
+
+--- is_sql(bufnr): is this a buffer the Dadbod completion provider serves?
+--- Called by: M.setup()'s buffer autocmd and M.blink_provider()'s predicate
+--- SQL: none
+--- Args: bufnr = buffer to inspect (defaults to the current buffer)
+--- Returns: boolean
+--- Side effects: none (read-only)
+--
+-- The list is vim_dadbod_completion's own. Keeping it here means attaching the
+-- gate through the provider helper never enables the provider in a filetype it
+-- does not serve (FR3.1, R-03).
+local function is_sql(bufnr)
+    bufnr = bufnr or vim.api.nvim_get_current_buf()
+    local ft = vim.bo[bufnr].filetype
+    return ft == 'sql' or ft == 'mysql' or ft == 'plsql'
+end
+
+--------------------------------------------------------------------------------
 -- The gate (contracts/db-completion-gate.md §2)
 --------------------------------------------------------------------------------
 
---- M.enabled(): the gate, called by blink.cmp on every completion request.
+--- M.enabled(bufnr): the gate, called by blink.cmp on every completion request.
+--- Called by: M.blink_provider()'s predicate, and host wiring through the
+---   sybase facade
+--- SQL: none
+--- Args: bufnr = buffer to evaluate (defaults to the current buffer)
+--- Returns: boolean — true when the provider may run for that buffer
+--- Side effects: none
 ---
---- Returns true only when the switch is on AND the current buffer's connection
---- has been positively established as usable. 'undetermined' and 'warming' are
---- both closed, which is what stops the retry loop from recurring: the gate can
---- never open while the connection is still unknown (FR-016).
----
---- No I/O and no client call, ever -- if this function could block, the defect
---- would be unfixed.
----@return boolean
-function M.enabled()
+-- The answer is schema-aware (FR1.1): a buffer bound to a connection that is
+-- not sybase:// is not this plugin's to close, so it stays enabled and the
+-- ledger is never consulted for it. For a Sybase connection the rule is
+-- unchanged: only a connection already established as usable opens the gate,
+-- and 'undetermined'/'warming' are both closed, which is what stops the retry
+-- loop from recurring (FR1.2, FR-016). The switch only governs the buffers this
+-- plugin owns, so it closes Sybase buffers without silencing other adapters
+-- (FR1.3).
+--
+-- No I/O and no client call, ever -- if this function could block, the defect
+-- would be unfixed.
+function M.enabled(bufnr)
     if vim.in_fast_event() then
         return false
     end
-    if not gate.enabled then
-        return false
-    end
-    local bufnr = vim.api.nvim_get_current_buf()
+    bufnr = bufnr or vim.api.nvim_get_current_buf()
     local binding = bindings[bufnr]
     if not binding or not binding.connection then
+        return false
+    end
+    if not db_context.is_sybase(binding.connection) then
+        return true
+    end
+    if not gate.enabled then
         return false
     end
     local entry = ledger[binding.connection]
@@ -309,6 +363,34 @@ function M.enabled()
         return false
     end
     return entry.state == 'usable'
+end
+
+--------------------------------------------------------------------------------
+-- Provider surface (FR3)
+--------------------------------------------------------------------------------
+
+--- M.blink_provider(): the vim_dadbod_completion provider entry, gated.
+--- Called by: M.completion_provider() in the sybase facade; the developer's
+---   blink.cmp configuration consumes the returned table
+--- SQL: none
+--- Args: none
+--- Returns: table — { name, module, enabled } for sources.providers
+--- Side effects: none — it requires no completion engine, installs no keymap,
+---   writes no file and creates no command (FR3.2, FR3.3)
+--
+-- The predicate refuses buffers outside vim_dadbod_completion's filetypes and
+-- then asks the gate, so connecting it cannot turn the provider on everywhere
+-- (R-03). blink may call it with the provider table as the argument; the
+-- current buffer is the one being completed, which is what the gate evaluates.
+function M.blink_provider()
+    return {
+        name = 'vim_dadbod_completion',
+        module = 'vim_dadbod_completion.blink',
+        enabled = function()
+            local bufnr = vim.api.nvim_get_current_buf()
+            return M.enabled(bufnr) and is_sql(bufnr)
+        end,
+    }
 end
 
 --------------------------------------------------------------------------------
@@ -360,13 +442,24 @@ function M.toggle()
     relabel()
 end
 
---- M.refresh(): the explicit recovery action (FR-017). Always attempts, even
---- for a connection that already failed, and never touches the buffer.
+-- M.refresh(): the explicit recovery action (FR-017). Always attempts, even
+-- for a connection that already failed, and never touches the buffer.
+-- Called by: :DBCompletionRefresh through the sybase facade
+-- SQL: none (the determination runs one client call)
+-- Args: none
+-- Returns: nothing
+-- Side effects: may run one determination and notify its result
 function M.refresh()
     local bufnr = vim.api.nvim_get_current_buf()
     local binding = bind(bufnr)
     if not binding.connection then
         notify 'No database connection is bound to this buffer.'
+        return
+    end
+    if not db_context.is_sybase(binding.connection) then
+        -- A recovery action on another adapter's connection would be a
+        -- pre-warm the gate does not own (FR2.1).
+        notify 'Schema completion is only managed for Sybase connections.'
         return
     end
 
@@ -384,11 +477,6 @@ end
 --------------------------------------------------------------------------------
 -- Wiring
 --------------------------------------------------------------------------------
-
-local function is_sql(bufnr)
-    local ft = vim.bo[bufnr].filetype
-    return ft == 'sql' or ft == 'mysql' or ft == 'plsql'
-end
 
 function M.setup()
     if setup_done then
@@ -430,6 +518,10 @@ function M.setup()
                 binding = bindings[bufnr]
             end
             if not binding or not binding.connection then
+                return
+            end
+            if not db_context.is_sybase(binding.connection) then
+                -- Another adapter's buffer is linked, never determined (FR2.1).
                 return
             end
             local entry = entry_for(binding.connection)
