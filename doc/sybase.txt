@@ -164,6 +164,7 @@ COMMANDS                                                      *sybase-commands*
 
   :SybaseObjects[ name]       Browse objects; use the current connection or picker.
   :SybaseSource           Start the database -> object -> DDL wizard.
+  :SybaseResults          Open the read-only view of the last finished :DB result.
   :DBCompletionToggle     Flip the completion gate.
   :DBCompletionRefresh    Retry completion health for this connection.
   :SybaseCancel           Cancel the current pending wizard operation.
@@ -188,6 +189,26 @@ a safe example. Example mappings: >
 <  On LazyVim, vim-dadbod-ui draws its own bottom-float notifications unless
 vim.g.db_ui_use_nvim_notify is true before DBUI loads; set it to route DBUI
 messages through vim.notify and the distribution's notification style.
+
+==============================================================================
+RESULT VIEW                                                   *sybase-results*
+
+:SybaseResults, or require('sybase').show_result(), opens the last finished :DB
+result in the plugin's own buffer, in a horizontal split below the current
+window:
+
+- The table is realigned to its widest content, keeping the client's column
+  separator and the server's row order.
+- The first line counts the data rows the view shows.
+- When the server answered with 'Msg N, Level N' complaints, their full text is
+  shown in a block above the table; a cancelled run is reported as a
+  cancellation, not as a server error.
+- Summoning it again focuses the same view; a closed view is rebuilt from the
+  output file.
+
+The view never re-runs the query, never writes a file and keeps no copy of the
+result. If dadbod's .dbout file is gone, the plugin says so and opens nothing.
+The buffer is a scratch buffer: read-only, no modified flag and no tab.
 
 ==============================================================================
 SOURCE WIZARD                                                *sybase-wizard*

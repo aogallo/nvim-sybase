@@ -106,6 +106,10 @@ function M.source()
 end
 
 function M.show_result(bufnr)
+    local ok, err = ensure_setup()
+    if not ok then
+        return nil, err
+    end
     local opened, window = pcall(function()
         return require('sybase.results').show()
     end)
@@ -221,6 +225,13 @@ local command_specs = {
         nargs = 0,
         action = function()
             return M.source()
+        end,
+    },
+    {
+        name = 'SybaseResults',
+        nargs = 0,
+        action = function()
+            return M.show_result()
         end,
     },
     {

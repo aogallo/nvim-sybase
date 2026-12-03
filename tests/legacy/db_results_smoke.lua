@@ -4,8 +4,8 @@
 -- plugins) and asserts the summon path (specs/archive/2026-09-23-006-dbui-query-results, US1):
 --   . no record -> exactly one INFO notice, nothing created
 --   . running (Pre without Post) -> one INFO notice, no-op
---   . Post records the result -> summon focuses the open window
---   . window closed and buffer wiped -> summon reopens the temp file (:pedit)
+--   . Post records the result -> summon renders the plugin's own view focused
+--   . view window closed -> summon rebuilds the view from the temp file
 --   . output file missing -> one WARN notice, no buffer created
 -- Exits with code 1 via :cquit on any assertion failure.
 
@@ -48,7 +48,7 @@ local function fire(event, outfile)
 end
 
 local outfile = vim.fn.tempname() .. '.dbout'
-vim.fn.writefile({ 'col1|col2', 'a|1', 'b|2' }, outfile)
+vim.fn.writefile({ 'col1|col2', '----|----', 'a|1', 'b|2' }, outfile)
 local missing = vim.fn.tempname() .. '.dbout'
 
 local bufs_before = #vim.api.nvim_list_bufs()
@@ -84,7 +84,8 @@ check(
     bufs_before
 )
 
--- 3. Finished result, window open but elsewhere: summon focuses it.
+-- 3. Finished result: summon renders the plugin's own view, focused, below the
+-- window it was invoked from (FR1.3, FR1.4).
 vim.cmd.pedit(vim.fn.fnameescape(outfile))
 local preview_win = vim.fn.win_findbuf(vim.fn.bufnr(outfile))[1]
 local result_buf = vim.api.nvim_win_get_buf(preview_win)
@@ -93,21 +94,44 @@ fire('DBExecutePost', outfile)
 local code_buf = vim.api.nvim_create_buf(true, true)
 local code_win = vim.api.nvim_open_win(code_buf, true, { split = 'right' })
 vim.api.nvim_set_current_win(code_win)
+local code_row = vim.api.nvim_win_get_position(code_win)[1]
 
 clear_notices()
 local focused = M.show()
-check(focused == preview_win, 'show focuses the existing result window', focused, preview_win)
+check(focused ~= nil and vim.api.nvim_win_is_valid(focused), 'show opens a result view', focused, 'a window id')
 check(
-    vim.api.nvim_get_current_buf() == result_buf,
-    'show leaves the result buffer current',
-    vim.api.nvim_get_current_buf(),
-    result_buf
+    focused == vim.api.nvim_get_current_win(),
+    'show leaves the view current',
+    focused,
+    vim.api.nvim_get_current_win()
 )
+check(
+    vim.api.nvim_win_get_position(focused)[1] > code_row,
+    'the view opens below the invoking window',
+    vim.api.nvim_win_get_position(focused)[1],
+    '> ' .. code_row
+)
+local view_buf = vim.api.nvim_win_get_buf(focused)
+check(vim.bo[view_buf].buftype == 'nofile', 'the view is a scratch buffer', vim.bo[view_buf].buftype, 'nofile')
+local view_text = table.concat(vim.api.nvim_buf_get_lines(view_buf, 0, -1, false), '\n')
+check(
+    view_text:find('Result: 2 rows', 1, true) ~= nil,
+    'the view counts the rows it shows',
+    view_text,
+    'Result: 2 rows'
+)
+check(view_text:find('a   |1', 1, true) ~= nil, 'the view realigns the table', view_text, 'a   |1')
 
--- Idempotency: repeated summons converge on the same window, no new buffers.
+-- Idempotency: repeated summons converge on the same view, no new buffers.
 local bufs_before_idem = #vim.api.nvim_list_bufs()
 local again = M.show()
-check(again == focused, 'repeated summon focuses the same window', again, focused)
+check(again == focused, 'repeated summon focuses the same view', again, focused)
+check(
+    vim.api.nvim_win_get_buf(again) == view_buf,
+    'repeated summon reuses the view buffer',
+    vim.api.nvim_win_get_buf(again),
+    view_buf
+)
 check(
     #vim.api.nvim_list_bufs() == bufs_before_idem,
     'repeated summon creates no buffers',
@@ -115,30 +139,38 @@ check(
     bufs_before_idem
 )
 
--- 4. Result window closed and buffer wiped: summon reopens the file.
+-- 4. View window closed: its buffer is discarded (bufhidden=delete) and summon
+-- rebuilds it from the output file (FR1.5). A reopened result comes back as a
+-- handled buffer, not as a work buffer in a tab (FR5.1, FR5.2).
 vim.api.nvim_win_close(preview_win, true)
 vim.api.nvim_buf_delete(result_buf, { force = true })
 
 clear_notices()
+vim.api.nvim_win_close(focused, true)
+check(
+    vim.api.nvim_buf_is_valid(view_buf),
+    'a closed view keeps its buffer number',
+    vim.api.nvim_buf_is_valid(view_buf),
+    true
+)
+check(
+    not vim.api.nvim_buf_is_loaded(view_buf),
+    'closing the view unloads its buffer',
+    vim.api.nvim_buf_is_loaded(view_buf),
+    false
+)
 local reopened = M.show()
-check(reopened ~= nil, 'show reopens a closed result', reopened, 'a window id')
+check(reopened ~= nil, 'show rebuilds a closed result view', reopened, 'a window id')
+check(reopened == vim.api.nvim_get_current_win(), 'rebuilt view takes focus', reopened, vim.api.nvim_get_current_win())
 check(
-    vim.fn.bufname(vim.api.nvim_win_get_buf(reopened)) == outfile,
-    'reopened window shows the recorded output file',
-    vim.fn.bufname(vim.api.nvim_win_get_buf(reopened)),
-    outfile
+    vim.api.nvim_win_get_buf(reopened) == view_buf,
+    'the rebuilt view reuses the buffer',
+    vim.api.nvim_win_get_buf(reopened),
+    view_buf
 )
-check(
-    reopened == vim.api.nvim_get_current_win(),
-    'reopened result takes focus',
-    reopened,
-    vim.api.nvim_get_current_win()
-)
--- 4b. A summoned result must come back as a drawer, not as a tab
--- (specs/011-query-buffer-tab-visibility, R-0008; FR-018). `:pedit` re-derives
--- buffer options from the file, so without re-applying them the summon handed
--- generated output a tab in bufferline.
-local summoned = vim.fn.bufnr(outfile)
+-- 4b. A summoned result must come back read-only and unlisted
+-- (specs/011-query-buffer-tab-visibility, R-0008; FR5.1, FR5.2).
+local summoned = vim.api.nvim_win_get_buf(reopened)
 check(not vim.bo[summoned].buflisted, 'a reopened result takes no tab', vim.bo[summoned].buflisted, false)
 check(vim.bo[summoned].readonly, 'a reopened result is read-only', vim.bo[summoned].readonly, true)
 check(not vim.bo[summoned].modifiable, 'a reopened result is nomodifiable', vim.bo[summoned].modifiable, false)
@@ -148,6 +180,7 @@ check(
     vim.bo[summoned].bufhidden,
     'delete'
 )
+check(not vim.bo[summoned].modified, 'a reopened result carries no modified flag', vim.bo[summoned].modified, false)
 vim.api.nvim_win_close(reopened, true)
 
 -- 5. Output file gone from disk: one warning notice, no buffer created.
