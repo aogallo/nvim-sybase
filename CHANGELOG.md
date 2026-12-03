@@ -7,6 +7,33 @@ Versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ---
 
+## [0.2.2] - 2026-12-02
+
+### Fixed
+
+- **Duplicate connection in the DBUI drawer (issue #9)** — `vim-dadbod-ui`
+  already lists its own `connections.json`; nvim-sybase was also copying those
+  entries into `g:dbs`, so every saved connection appeared twice. DBUI entries
+  are now read only for this plugin's own pickers and are never published to
+  `g:dbs`. `:SybaseObjects` resolves names through the merged registry, so
+  DBUI-only connections remain reachable. The Lua registry still wins on a
+  name conflict.
+
+### Changed
+
+- **README and `:help sybase`** — installation no longer claims to wait on a
+  pull request, the private-path "local development" section is generalised,
+  and the connection docs cover both the vim-dadbod-ui file and the Lua
+  registry, including the URL shape from vim-dadbod. A new Keymaps section
+  suggests a `<leader>D` group because LazyVim already uses `<leader>d` for
+  Debug/DAP, and the LazyVim notes show how to route DBUI notifications
+  through `vim.notify`.
+- **Completion toggle hint** — the toggle notice and which-key label now name
+  whichever of `<leader>Dc` (documented) or `<leader>qc` (older suggestion) you
+  actually mapped; the notice shows no key when neither exists.
+
+---
+
 ## [0.2.1] - 2026-12-02
 
 ### Fixed
@@ -87,6 +114,7 @@ Versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Full test suite: 23 suites, 605 assertions, runs against Neovim 0.10.0 and
   0.12.1 in CI.
 
+[0.2.2]: https://github.com/aogallo/nvim-sybase/compare/v0.2.1...v0.2.2
 [0.2.1]: https://github.com/aogallo/nvim-sybase/compare/v0.2.0...v0.2.1
 [0.2.0]: https://github.com/aogallo/nvim-sybase/compare/v0.1.1...v0.2.0
 [0.1.1]: https://github.com/aogallo/nvim-sybase/compare/v0.1.0...v0.1.1
