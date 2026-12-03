@@ -244,6 +244,29 @@ require('which-key').add { { '<leader>D', group = 'database' } }
 Inside the vim-dadbod-ui drawer, DBUI's own buffer-local keys stay untouched;
 the mappings above are global.
 
+## Completion gate and blink.cmp
+
+The completion gate decides, buffer by buffer, whether `vim-dadbod-completion`
+may run. To wire it into blink.cmp, hand the public helper in as the provider:
+it needs no extra `opts` and configures nothing on its own.
+
+```lua
+require('blink.cmp').setup {
+  sources = {
+    providers = {
+      vim_dadbod_completion = require('sybase').completion_provider(),
+    },
+  },
+}
+```
+
+The helper returns `{ name, module, enabled }` and never loads blink.cmp or any
+other completion engine, so the dependency stays optional. The predicate allows
+the provider in `sql`, `mysql` and `plsql`; on a Sybase connection only once that
+connection has been determined usable, and on a connection of another scheme
+always, because the plugin has no opinion about it. With `:DBCompletionToggle`
+off, Sybase buffers stay closed and other schemes are left alone.
+
 ## LazyVim notes
 
 vim-dadbod-ui renders its own notifications in a bottom float by default,
@@ -304,6 +327,7 @@ sybase.show_result()                -- window id | nil, error
 sybase.completion_toggle()          -- true | nil, error
 sybase.completion_refresh()         -- true | nil, error
 sybase.completion_enabled()         -- boolean, pure and nonblocking
+sybase.completion_provider()        -- table, gated blink provider
 sybase.context_label(bufnr)         -- string, pure
 sybase.context_conflict(bufnr)      -- boolean, pure
 sybase.reopen_query(bufnr)          -- true | nil, error

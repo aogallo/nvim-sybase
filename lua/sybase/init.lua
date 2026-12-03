@@ -143,6 +143,22 @@ function M.completion_enabled()
     return ok and enabled == true
 end
 
+-- M.completion_provider(): the vim_dadbod_completion provider entry with the
+-- completion gate already attached.
+-- Called by: the developer's blink.cmp configuration
+-- SQL: none
+-- Args: none
+-- Returns: table — { name, module, enabled } for blink's sources.providers;
+--   nil when the completion module cannot be loaded
+-- Side effects: loads sybase.completion on first call; loads no completion
+--   engine, installs no keymap and writes no file
+function M.completion_provider()
+    local ok, provider = pcall(function()
+        return require('sybase.completion').blink_provider()
+    end)
+    return ok and provider or nil
+end
+
 function M.context_label(bufnr)
     local ok, label = pcall(function()
         return require('sybase.context').label(bufnr)
