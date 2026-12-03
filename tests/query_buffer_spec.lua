@@ -83,3 +83,23 @@ H.case('name collision allocations never raise and reclaim closed buffers', func
     H.equal(vim.bo[reclaimed].buflisted, true)
     H.equal(vim.api.nvim_buf_get_lines(reclaimed, 0, -1, false), { 'three' })
 end)
+
+H.case('forget drops the draft record and leaves the buffer untouched', function()
+    local bufnr = qb.open(URL, 'forget', { 'select 1' }, 'app')
+    qb.snapshot(bufnr)
+    qb.forget(bufnr)
+    -- The buffer itself is exactly as it was: name, text, connection, language.
+    H.equal(tail(bufnr), 'app.forget.sql')
+    H.equal(vim.api.nvim_buf_get_lines(bufnr, 0, -1, false), { 'select 1' })
+    H.equal(vim.b[bufnr].db, URL)
+    H.equal(vim.bo[bufnr].filetype, 'sql')
+    qb.forget(bufnr) -- a second call is a no-op, not an error
+    -- No record survives under either key: the snapshot has nowhere to go and
+    -- reopen has nothing to restore, so the buffer keeps what it holds now.
+    vim.api.nvim_buf_set_lines(bufnr, 0, -1, false, {})
+    vim.bo[bufnr].filetype = 'text'
+    qb.snapshot(bufnr)
+    qb.reopen(bufnr)
+    H.equal(vim.api.nvim_buf_get_lines(bufnr, 0, -1, false), { '' })
+    H.equal(vim.bo[bufnr].filetype, 'text')
+end)
