@@ -42,8 +42,7 @@ Neovim UI2 requirement or particular plugin manager is introduced.
 INSTALLATION                                                *sybase-installation*
 
 Repository: https://github.com/aogallo/nvim-sybase
-The examples below apply after the implementation PR reaches main. Until then,
-use the local development runtimepath option with the implementation checkout.
+Install from main or from a tagged release; no local checkout is required.
 
 lazy.nvim: >
 
@@ -83,10 +82,9 @@ directory you choose, then configure its path: >
   vim.cmd 'runtime plugin/sybase.lua'
   require('sybase').setup { client = 'isql' }
 
-<  Local development: point runtimepath at your implementation checkout instead,
-e.g. ~/dev/projects/nvim-sybase, and source plugin/sybase.lua as above.
-With lazy.nvim, use dir = '~/dev/projects/nvim-sybase' and main = 'sybase'.
-This loads working files without cloning uncommitted changes.
+<  To hack on the plugin, clone your fork, prepend its path, and source
+plugin/sybase.lua as above. With lazy.nvim, use dir = '~/path/to/fork' and
+main = 'sybase'.
 
 ==============================================================================
 CONFIGURATION                                              *sybase-configuration*
@@ -129,9 +127,11 @@ globals, keymaps or provider bindings are installed.
 ==============================================================================
 CONNECTIONS                                                  *sybase-connections*
 
-The trusted registry is a Lua file returning a table of connection names to
-sybase:// URLs. Default path: stdpath('config') .. '/db-connections.lua'.
-Set NVIM_DB_CONNECTIONS to use another file. >
+Two sources are read: the trusted Lua registry (highest precedence) and
+vim-dadbod-ui's saved connections. The Lua registry returns a table of
+connection names to sybase:// URLs. Default path:
+stdpath('config') .. '/db-connections.lua'. Set NVIM_DB_CONNECTIONS to use
+another file. >
 
   local user = assert(os.getenv('SYBASE_USER'), 'SYBASE_USER is required')
   local password = assert(os.getenv('SYBASE_PASSWORD'), 'SYBASE_PASSWORD is required')
@@ -143,7 +143,17 @@ Set NVIM_DB_CONNECTIONS to use another file. >
 
 <  The file is executable Lua: load only trusted content. A load failure gives
 one sanitized warning and creates no credentials. The registry reloads when a
-dbui buffer is entered.
+dbui buffer is entered, when the wizard starts, and when the object browser
+opens its connection picker.
+
+vim-dadbod-ui connections: {:SybaseObjects} and {:SybaseSource} also read
+g:db_ui_save_location .. '/connections.json' (default
+~/.local/share/db_ui/connections.json), so connections added through :DBUI are
+usable without a Lua registry. The Lua registry wins on a name conflict. DBUI
+entries are never copied into g:dbs: DBUI lists its own file, so a copy would
+show every saved connection twice. A missing or malformed file is ignored.
+
+A URL has the vim-dadbod shape: sybase://user:password@host:5000/database.
 
 Passwords are passed to isql with -P. Direct argv avoids shell interpolation,
 but the password can be visible to local process inspection. Use operating
@@ -160,6 +170,24 @@ COMMANDS                                                      *sybase-commands*
 
 Existing commands are never overwritten; a conflict is reported as
 E_COMMAND_CONFLICT with one sanitized notice.
+
+==============================================================================
+KEYMAPS                                                      *sybase-keymaps*
+
+The plugin ships no mappings. Choose a group that your distribution does not
+already own: on LazyVim <leader>d is Debug/DAP, so a capital <leader>D group is
+a safe example. Example mappings: >
+
+  local map = vim.keymap.set
+  map('n', '<leader>Do', '<cmd>SybaseObjects<cr>', { desc = 'Sybase: browse objects' })
+  map('n', '<leader>Ds', '<cmd>SybaseSource<cr>', { desc = 'Sybase: object source' })
+  map('n', '<leader>Dc', '<cmd>DBCompletionToggle<cr>', { desc = 'Sybase: toggle completion' })
+  map('n', '<leader>Dq', function() require('sybase').show_result() end,
+    { desc = 'Sybase: last query result' })
+
+<  On LazyVim, vim-dadbod-ui draws its own bottom-float notifications unless
+vim.g.db_ui_use_nvim_notify is true before DBUI loads; set it to route DBUI
+messages through vim.notify and the distribution's notification style.
 
 ==============================================================================
 SOURCE WIZARD                                                *sybase-wizard*
