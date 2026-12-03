@@ -119,7 +119,7 @@ H.case('default isql layout realigns on its space separator', function()
     local win = results.show()
     assert(win and vim.api.nvim_win_is_valid(win))
     local lines = view_lines(win)
-    H.equal(lines[1], 'Result: 2 rows')
+    H.equal(lines[1], 'Result: 2 rows · 2 rows affected')
     H.equal(lines[2], 'col1       col2')
     H.equal(lines[3], ('-'):rep(10) .. ' ' .. ('-'):rep(4))
     -- Every row starts its second column where the header does.
@@ -349,3 +349,42 @@ H.case('safe diagnostic is reported once', function()
 end)
 
 vim.notify = original_notify
+
+H.case('a statement with no result set reports what it affected', function()
+    reset_slot()
+    local path = fixture { '', '(1 row affected)', '' }
+    fire('DBExecutePost', path)
+    clear_notices()
+
+    local win = results.show()
+    assert(win and vim.api.nvim_win_is_valid(win))
+    local lines = view_lines(win)
+    -- The trailer is the whole of the output, and it is a sentence about the
+    -- statement, not a row of a table that has no header.
+    H.equal(lines[1], '1 row affected')
+    H.equal(#lines, 1)
+    close(win, nil, path)
+end)
+
+H.case('a statement trailer rides the summary next to the row count', function()
+    reset_slot()
+    local path = fixture {
+        'col1|col2',
+        '----|----',
+        'a   |1',
+        'bbbb|22',
+        '(2 rows affected)',
+    }
+    fire('DBExecutePost', path)
+    clear_notices()
+
+    local win = results.show()
+    assert(win and vim.api.nvim_win_is_valid(win))
+    local lines = view_lines(win)
+    H.equal(lines[1], 'Result: 2 rows · 2 rows affected')
+    -- The trailer never appears in the body.
+    for i = 2, #lines do
+        H.equal(lines[i]:find('rows affected', 1, true), nil)
+    end
+    close(win, nil, path)
+end)
